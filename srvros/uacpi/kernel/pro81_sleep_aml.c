@@ -98,7 +98,8 @@ static bool firmware_matches(void) {
     for (uint64_t i = 0; i < acpi_table_count(); i++) {
         const struct acpi_table_info *table = acpi_table_at(i);
         if (memcmp(table->signature, "SSDT", 4)) continue;
-        if (table->length <= 36 || table->length > 65536 || ++count > 9) return false;
+        /* This Mac's captured SSDT set includes a header-only table. */
+        if (table->length < 36 || table->length > 65536 || ++count > 9) return false;
         uint8_t digest[32];
         sha256_digest(pmm_phys_to_virt(table->physical_address), table->length, digest);
         for (unsigned j = 0; j < sizeof digest; j++) combined[j] ^= digest[j];
