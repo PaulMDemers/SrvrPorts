@@ -203,7 +203,8 @@ bool aml_probe_open(void *rsdp,struct limine_memmap_response *map,const struct a
     st=uacpi_namespace_load();
     if(st) { console_printf("aml-probe: load=%s\n",uacpi_status_to_string(st));errors++;goto done; }
     console_printf("aml-probe: stage=namespace-loaded heap_bytes=%u elapsed_us=%u\n",(uint64_t)heap_bytes,timer_monotonic_us()-started);
-    return aml_probe_clean();
+    if (aml_probe_clean()) return true;
+    console_printf("aml-probe: namespace rejected errors=%u denied=%u\n",errors,denied);
 done:
     aml_probe_close();
     return false;

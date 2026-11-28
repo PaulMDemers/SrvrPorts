@@ -36,7 +36,7 @@ static struct {
     uint16_t osys;
     uint8_t gpio;
     bool mapped, opened, registered, lid_written, sleep_written, gpio_written, post_written;
-    bool active_lid, lid_originally_enabled;
+    bool active_lid, lid_originally_enabled, osys_written;
     unsigned wake_disable_writes;
 } sleep_aml;
 
@@ -163,8 +163,12 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
     bool clid = igd_offset >= 0x1ac && igd_offset < 0x1b0 && width <= 0x1b0 - igd_offset &&
         (phase == AML_REGISTER || phase == AML_WAKE);
     if (!(policy || post || lid_power || clid)) return false;
-    if (write) nvs_write(pointer, width, *value);
-    else *value = nvs_read(pointer, width);
+    if (write) {
+        if (policy) sleep_aml.osys_written = true;
+        nvs_write(pointer, width, *value);
+    } else {
+        *value = nvs_read(pointer, width);
+    }
     return true;
 }
 
@@ -253,9 +257,17 @@ static uacpi_status sleep_ec(uacpi_region_op op, uacpi_handle data) {
 }
 
 static bool lock_acpi(void) {
-    uint32_t old = __atomic_load_n(sleep_aml.global_lock, __ATOMIC_ACQUIRE);
-    return !(old & 3) && __atomic_compare_exchange_n(sleep_aml.global_lock, &old, old | 2,
-        false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    uint32_t old;
+    for (unsigned attempt = 0; attempt < 1000; attempt++) {
+        old = __atomic_load_n(sleep_aml.global_lock, __ATOMIC_ACQUIRE);
+        if (!(old & 2) && __atomic_compare_exchange_n(sleep_aml.global_lock, &old, (old & ~1u) | 2,
+            false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return true;
+        /* Only wait for firmware ownership. This boot has no Global Lock
+         * SCI handler to receive a notification for a pending request. */
+        if (!timer_delay_us(50)) break;
+    }
+    console_printf("pro81-s3-aml: global lock unavailable value=%x\n",(uint64_t)old);
+    return false;
 }
 
 static void unlock_acpi(void) {
@@ -264,7 +276,10 @@ static void unlock_acpi(void) {
 }
 
 static bool evaluate(enum aml_phase phase, const char *method, int argument) {
-    if (!lock_acpi()) return false;
+    if (!lock_acpi()) {
+        console_printf("pro81-s3-aml: method=%s refused before execution\n",method);
+        return false;
+    }
     sleep_aml.phase = phase;
     uacpi_object *object = argument >= 0 ? uacpi_object_create_integer(argument) : NULL;
     uacpi_object_array arguments = {&object, 1};
@@ -307,7 +322,11 @@ bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, 
     sleep_aml.gpio = inb(0x50e);
     ec_transport_init(&sleep_aml.transport, (struct ec_io){NULL, ec_status, ec_read, ec_command, ec_data});
     sleep_aml.opened = aml_probe_open(rsdp, (struct limine_memmap_response *)map, &sleep_ops);
-    if (!sleep_aml.opened || !evaluate(AML_POLICY, "\\PINI", -1)) return false;
+    if (!sleep_aml.opened) {
+        console_write("pro81-s3-aml: namespace admission failed\n");
+        return false;
+    }
+    if (!evaluate(AML_POLICY, "\\PINI", -1)) return false;
     if (nvs_read(sleep_aml.gnvs, 2) != 0x2710 ||
         uacpi_namespace_node_find(NULL, EC_PATH, &sleep_aml.ec) || !lock_acpi()) return false;
     sleep_aml.phase = AML_REGISTER;
@@ -375,8 +394,17 @@ bool pro81_sleep_aml_close(void) {
         outb(0x50e, (previous & ~0x40u) | (sleep_aml.gpio & 0x40u));
         restored = ((inb(0x50e) ^ sleep_aml.gpio) & 0x40) == 0 && restored;
     }
-    nvs_write(sleep_aml.gnvs, 2, sleep_aml.osys);
+    if (sleep_aml.osys_written) {
+        bool locked = lock_acpi();
+        if (locked) {
+            nvs_write(sleep_aml.gnvs, 2, sleep_aml.osys);
+            restored = nvs_read(sleep_aml.gnvs, 2) == sleep_aml.osys && restored;
+            unlock_acpi();
+        } else {
+            restored = false;
+        }
+    }
     uint64_t address = 0;
     bool unmapped = vmm_unmap_page(RCBA_WINDOW, &address) && address == RCBA_PAGE;
-    return restored && unmapped && nvs_read(sleep_aml.gnvs, 2) == sleep_aml.osys;
+    return restored && unmapped;
 }
