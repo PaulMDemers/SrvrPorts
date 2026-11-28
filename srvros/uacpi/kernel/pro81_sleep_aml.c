@@ -28,6 +28,7 @@ extern int memcmp(const void *, const void *, size_t);
 enum aml_phase { AML_NONE, AML_LOAD, AML_POLICY, AML_REGISTER, AML_ARM, AML_PREPARE, AML_WAKE, AML_DISARM };
 static struct {
     enum aml_phase phase;
+    pro81_wake_trace_fn access_trace;
     struct ec_transport transport;
     uacpi_namespace_node *ec;
     const struct pci_device *lpc, *gpu;
@@ -39,6 +40,10 @@ static struct {
     bool active_lid, lid_originally_enabled, osys_written;
     unsigned wake_disable_writes;
 } sleep_aml;
+
+static void trace_wake_access(enum pro81_wake_checkpoint checkpoint) {
+    if (sleep_aml.access_trace) sleep_aml.access_trace(checkpoint);
+}
 
 static uint64_t nvs_read(const volatile uint8_t *base, unsigned width) {
     uint64_t value = 0;
@@ -129,7 +134,10 @@ static void *sleep_map(uacpi_phys_addr base, uacpi_size length) {
     if (base == IGD_BASE && length == 0x2000) return (void *)sleep_aml.igd;
     /* uACPI uses the returned address for offset arithmetic. Only the
      * 0x3000 page is mapped and sleep_mmio gates the individual access. */
-    if (base == RCBA_BASE && length == 0x4000) return (void *)(RCBA_WINDOW - 0x3000);
+    if (base == RCBA_BASE && length == 0x4000) {
+        trace_wake_access(PRO81_WAK_RCBA_MAP);
+        return (void *)(RCBA_WINDOW - 0x3000);
+    }
     return NULL;
 }
 
@@ -139,6 +147,7 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
     enum aml_phase phase = sleep_aml.phase;
     if (address == RCBA_WINDOW + 0x418 && width == 4 && phase == AML_WAKE) {
         volatile uint32_t *reg = pointer;
+        trace_wake_access(PRO81_WAK_RCBA_READ);
         uint32_t previous = *reg;
         if (previous == UINT32_MAX) return false;
         if (!write) {
@@ -146,8 +155,10 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
             return true;
         }
         if (((previous ^ *value) & ~RCBA_DISABLE_MASK) || ((previous & RCBA_DISABLE_MASK) & ~*value)) return false;
+        trace_wake_access(PRO81_WAK_RCBA_WRITE);
         *reg = (uint32_t)*value;
         sleep_aml.wake_disable_writes++;
+        trace_wake_access(PRO81_WAK_RCBA_READBACK);
         return *reg == *value;
     }
     if (!write && offset >= 0xaa && offset < 0xae && width <= 0xae - offset &&
@@ -166,6 +177,7 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
     bool clid = igd_offset >= 0x1ac && igd_offset < 0x1b0 && width <= 0x1b0 - igd_offset &&
         (phase == AML_REGISTER || phase == AML_WAKE);
     if (!(policy || post || lid_power || clid)) return false;
+    trace_wake_access(clid ? PRO81_WAK_GRAPHICS_LID_ACCESS : PRO81_WAK_GNVS_ACCESS);
     if (write) {
         if (policy) sleep_aml.osys_written = true;
         nvs_write(pointer, width, *value);
@@ -182,6 +194,7 @@ static bool sleep_io_map(uacpi_io_addr base, uacpi_size length) {
 static bool sleep_io(uacpi_io_addr port, unsigned width, bool write, uacpi_u64 *value) {
     if (port == 0x80 && width == 4 && write &&
         ((sleep_aml.phase == AML_PREPARE && *value == 3) || (sleep_aml.phase == AML_WAKE && !*value))) {
+        trace_wake_access(PRO81_WAK_POST_WRITE);
         outl(0x80, (uint32_t)*value);
         sleep_aml.post_written = true;
         return true;
@@ -255,10 +268,12 @@ static uacpi_status sleep_ec(uacpi_region_op op, uacpi_handle data) {
         if (phase == AML_ARM) sleep_aml.lid_originally_enabled = (previous & 1) != 0;
         if (phase == AML_DISARM && sleep_aml.lid_originally_enabled) value |= 1;
     }
+    trace_wake_access(write ? PRO81_WAK_EC_STATE_WRITE : PRO81_WAK_EC_READ);
     if (!ec_transfer(write, rw->offset, &value)) return UACPI_STATUS_DENIED;
     if (!write) rw->value = value;
     else {
         uint8_t actual = 0;
+        trace_wake_access(PRO81_WAK_EC_STATE_READBACK);
         if (!ec_transfer(false, rw->offset, &actual) || (actual & (lid ? 1u : 0xffu)) != (value & (lid ? 1u : 0xffu)))
             return UACPI_STATUS_DENIED;
         if (lid) sleep_aml.lid_written = true;
@@ -300,7 +315,9 @@ static bool evaluate(enum aml_phase phase, const char *method, int argument, pro
     uacpi_status result = UACPI_STATUS_OUT_OF_MEMORY;
     if (argument < 0 || object) {
         if (trace) trace(PRO81_WAK_AML_ENTERED);
+        sleep_aml.access_trace = trace;
         result = uacpi_execute(NULL, method, object ? &arguments : NULL);
+        sleep_aml.access_trace = NULL;
         if (trace) trace(PRO81_WAK_AML_RETURNED);
     }
     if (object) uacpi_object_unref(object);
