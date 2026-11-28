@@ -25,7 +25,7 @@ extern int memcmp(const void *, const void *, size_t);
 #define EC_PATH "\\_SB.PCI0.LPCB.EC"
 #define LID_PATH "\\_SB.LID0"
 
-enum aml_phase { AML_NONE, AML_POLICY, AML_REGISTER, AML_ARM, AML_PREPARE, AML_WAKE, AML_DISARM };
+enum aml_phase { AML_NONE, AML_LOAD, AML_POLICY, AML_REGISTER, AML_ARM, AML_PREPARE, AML_WAKE, AML_DISARM };
 static struct {
     enum aml_phase phase;
     struct ec_transport transport;
@@ -150,8 +150,10 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
         return *reg == *value;
     }
     if (!write && offset >= 0xaa && offset < 0xae && width <= 0xae - offset &&
-        (phase == AML_REGISTER || phase == AML_WAKE)) {
-        *value = nvs_read(pointer, width);
+        (phase == AML_LOAD || phase == AML_REGISTER || phase == AML_WAKE)) {
+        /* ASLB matched GNVS, the graphics PCI register and the NVS header.
+         * Return only the validated address while AML defines its regions. */
+        *value = (uint64_t)IGD_BASE >> (8 * (offset - 0xaa));
         return true;
     }
     bool policy = offset < 2 && width <= 2 - offset && (phase == AML_POLICY || !write);
@@ -195,7 +197,15 @@ static bool sleep_io(uacpi_io_addr port, unsigned width, bool write, uacpi_u64 *
     return (inb(0x50e) & 0x40) != 0;
 }
 
-static const struct aml_live_ops sleep_ops = {sleep_map, sleep_mmio, sleep_io, sleep_io_map};
+static struct aml_pci_dword smbus_bar = {
+    .address = {.bus = 0, .device = 31, .function = 3},
+    .offset = 0x20,
+};
+
+static const struct aml_live_ops sleep_ops = {
+    .map = sleep_map, .mmio = sleep_mmio, .io = sleep_io, .io_map = sleep_io_map,
+    .pci_snapshot = &smbus_bar,
+};
 
 static uint8_t ec_status(void *context) { (void)context;return inb(0x66); }
 static uint8_t ec_read(void *context) { (void)context;return inb(0x62); }
@@ -297,11 +307,25 @@ bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, 
         console_write("pro81-s3-aml: refused firmware table profile\n");
         return false;
     }
+    const struct pci_device *smbus = NULL;
     for (uint64_t i = 0; i < pci_device_count(); i++) {
         const struct pci_device *device = pci_device_at(i);
-        if (device->bus || device->function || device->vendor_id != 0x8086) continue;
-        if (device->device == 31 && device->device_id == 0x1c49) sleep_aml.lpc = device;
-        if (device->device == 2 && device->device_id == 0x0126) sleep_aml.gpu = device;
+        if (device->bus || device->vendor_id != 0x8086) continue;
+        if (!device->function && device->device == 31 && device->device_id == 0x1c49) sleep_aml.lpc = device;
+        if (!device->function && device->device == 2 && device->device_id == 0x0126) sleep_aml.gpu = device;
+        if (device->function == 3 && device->device == 31 && device->device_id == 0x1c22 &&
+            device->class_code == 0x0c && device->subclass == 5) smbus = device;
+    }
+    if (!smbus) {
+        console_write("pro81-s3-aml: refused SMBus PCI identity\n");
+        return false;
+    }
+    /* Apple reads SMB_BASE in module-level AML. Its SMBus I/O region
+     * remains inaccessible throughout this trial. */
+    smbus_bar.value = pci_read_config32(smbus, smbus_bar.offset);
+    if ((smbus_bar.value & 0xffff0001u) != 1 || !(smbus_bar.value & 0xffe0u)) {
+        console_printf("pro81-s3-aml: refused SMBus BAR value=%x\n", (uint64_t)smbus_bar.value);
+        return false;
     }
     if (!sleep_aml.lpc || !sleep_aml.gpu || !range_is_nvs(map, GNVS_BASE, 0x173) ||
         !range_is_nvs(map, IGD_BASE, 0x2000)) {
@@ -321,7 +345,9 @@ bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, 
     sleep_aml.osys = nvs_read(sleep_aml.gnvs, 2);
     sleep_aml.gpio = inb(0x50e);
     ec_transport_init(&sleep_aml.transport, (struct ec_io){NULL, ec_status, ec_read, ec_command, ec_data});
+    sleep_aml.phase = AML_LOAD;
     sleep_aml.opened = aml_probe_open(rsdp, (struct limine_memmap_response *)map, &sleep_ops);
+    sleep_aml.phase = AML_NONE;
     if (!sleep_aml.opened) {
         console_write("pro81-s3-aml: namespace admission failed\n");
         return false;

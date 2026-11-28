@@ -108,7 +108,15 @@ uacpi_status uacpi_kernel_handle_firmware_request(uacpi_firmware_request *r) { (
 uacpi_status uacpi_kernel_install_interrupt_handler(uacpi_u32 irq,uacpi_interrupt_handler fn,uacpi_handle ctx,uacpi_handle *out) { (void)irq;(void)fn;(void)ctx;(void)out;denied++;return UACPI_STATUS_DENIED; }
 uacpi_status uacpi_kernel_uninstall_interrupt_handler(uacpi_interrupt_handler fn,uacpi_handle h) { (void)fn;(void)h;return UACPI_STATUS_DENIED; }
 uacpi_status uacpi_kernel_pci_device_open(uacpi_pci_address a,uacpi_handle *out) {
-    if (live_ops) goto fail;
+    if (live_ops) {
+        const struct aml_pci_dword *entry = live_ops->pci_snapshot;
+        if (entry && a.segment == entry->address.segment && a.bus == entry->address.bus &&
+            a.device == entry->address.device && a.function == entry->address.function) {
+            *out = (void *)entry;
+            return UACPI_STATUS_OK;
+        }
+        goto fail;
+    }
     for(size_t i=0;i<pci_count;i++) { const struct pci_device *d=pci_copies[i].device;if(!a.segment&&a.bus==d->bus&&a.device==d->device&&a.function==d->function) { *out=&pci_copies[i];return UACPI_STATUS_OK; } }
     if(a.segment || pci_count==32) goto fail;
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -123,8 +131,19 @@ fail:
 }
 void uacpi_kernel_pci_device_close(uacpi_handle h) { (void)h; }
 #define SNAPSHOT_PCI(bits) \
-uacpi_status uacpi_kernel_pci_read##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits *v) { if(o>256-sizeof(*v)) { denied++;return UACPI_STATUS_DENIED; }bytes_copy(v,((typeof(pci_copies[0]) *)h)->bytes+o,sizeof(*v));return UACPI_STATUS_OK; } \
-uacpi_status uacpi_kernel_pci_write##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits v) { if(o>256-sizeof(v)) { denied++;return UACPI_STATUS_DENIED; }bytes_copy(((typeof(pci_copies[0]) *)h)->bytes+o,&v,sizeof(v));writes++;return UACPI_STATUS_OK; }
+uacpi_status uacpi_kernel_pci_read##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits *v) { \
+    if (live_ops) { \
+        const struct aml_pci_dword *entry = live_ops->pci_snapshot; \
+        if (!entry || h != entry || o != entry->offset || sizeof(*v) != sizeof(entry->value)) { denied++;return UACPI_STATUS_DENIED; } \
+        *v = entry->value;return UACPI_STATUS_OK; \
+    } \
+    if(o>256-sizeof(*v)) { denied++;return UACPI_STATUS_DENIED; } \
+    bytes_copy(v,((typeof(pci_copies[0]) *)h)->bytes+o,sizeof(*v));return UACPI_STATUS_OK; \
+} \
+uacpi_status uacpi_kernel_pci_write##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits v) { \
+    if(live_ops || o>256-sizeof(v)) { denied++;return UACPI_STATUS_DENIED; } \
+    bytes_copy(((typeof(pci_copies[0]) *)h)->bytes+o,&v,sizeof(v));writes++;return UACPI_STATUS_OK; \
+}
 SNAPSHOT_PCI(8) SNAPSHOT_PCI(16) SNAPSHOT_PCI(32)
 uacpi_status uacpi_kernel_io_map(uacpi_io_addr b,uacpi_size n,uacpi_handle *out) {
     if (live_ops && live_ops->io_map(b, n)) {

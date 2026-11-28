@@ -5,6 +5,12 @@
 
 struct limine_memmap_response;
 
+struct aml_pci_dword {
+    uacpi_pci_address address;
+    uacpi_size offset;
+    uacpi_u32 value;
+};
+
 /* Live access belongs to the caller's isolated platform session. Table
  * mappings and ordinary probe accesses still use private snapshots. */
 struct aml_live_ops {
@@ -12,6 +18,7 @@ struct aml_live_ops {
     bool (*mmio)(void *, unsigned, bool, uacpi_u64 *);
     bool (*io)(uacpi_io_addr, unsigned, bool, uacpi_u64 *);
     bool (*io_map)(uacpi_io_addr, uacpi_size);
+    const struct aml_pci_dword *pci_snapshot;
 };
 
 bool aml_probe_open(void *rsdp, struct limine_memmap_response *map,
