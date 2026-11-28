@@ -115,10 +115,11 @@ static bool lpc_matches(void) {
         (pci_read_config16(sleep_aml.lpc, 0x82) & 0x0800);
 }
 
-static bool igd_matches(void) {
-    return pci_read_config32(sleep_aml.gpu, 0) == 0x01268086 &&
-        pci_read_config32(sleep_aml.gpu, 0xfc) == IGD_BASE &&
-        nvs_read(sleep_aml.gnvs + 0xaa, 4) == IGD_BASE &&
+static bool igd_matches(pro81_wake_trace_fn trace) {
+    if (pci_read_config32(sleep_aml.gpu, 0) != 0x01268086 ||
+        pci_read_config32(sleep_aml.gpu, 0xfc) != IGD_BASE) return false;
+    if (trace) trace(PRO81_WAK_GRAPHICS_NVS_CHECK);
+    return nvs_read(sleep_aml.gnvs + 0xaa, 4) == IGD_BASE &&
         !memcmp((const void *)sleep_aml.igd, "IntelGraphicsMem", 16) &&
         nvs_read(sleep_aml.igd + 16, 4) == 8;
 }
@@ -285,19 +286,27 @@ static void unlock_acpi(void) {
     if (old & 1) outw(0x404, (inw(0x404) & ~0x2000u) | 4);
 }
 
-static bool evaluate(enum aml_phase phase, const char *method, int argument) {
+static bool evaluate(enum aml_phase phase, const char *method, int argument, pro81_wake_trace_fn trace) {
+    if (trace) trace(PRO81_WAK_LOCK_WAIT);
     if (!lock_acpi()) {
+        if (trace) trace(PRO81_WAK_LOCK_REFUSED);
         console_printf("pro81-s3-aml: method=%s refused before execution\n",method);
         return false;
     }
+    if (trace) trace(PRO81_WAK_LOCK_ACQUIRED);
     sleep_aml.phase = phase;
     uacpi_object *object = argument >= 0 ? uacpi_object_create_integer(argument) : NULL;
     uacpi_object_array arguments = {&object, 1};
-    uacpi_status result = argument < 0 || object ?
-        uacpi_execute(NULL, method, object ? &arguments : NULL) : UACPI_STATUS_OUT_OF_MEMORY;
+    uacpi_status result = UACPI_STATUS_OUT_OF_MEMORY;
+    if (argument < 0 || object) {
+        if (trace) trace(PRO81_WAK_AML_ENTERED);
+        result = uacpi_execute(NULL, method, object ? &arguments : NULL);
+        if (trace) trace(PRO81_WAK_AML_RETURNED);
+    }
     if (object) uacpi_object_unref(object);
     sleep_aml.phase = AML_NONE;
     unlock_acpi();
+    if (trace) trace(PRO81_WAK_LOCK_RELEASED);
     console_printf("pro81-s3-aml: method=%s status=%s\n", method, uacpi_status_to_string(result));
     return result == UACPI_STATUS_OK && aml_probe_clean();
 }
@@ -335,10 +344,10 @@ bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, 
     sleep_aml.gnvs = pmm_phys_to_virt(GNVS_BASE);
     sleep_aml.igd = pmm_phys_to_virt(IGD_BASE);
     sleep_aml.global_lock = pmm_phys_to_virt(facs + 16);
-    if (!lpc_matches() || !igd_matches() || (inb(0x66) & 3) ||
+    if (!lpc_matches() || !igd_matches(NULL) || (inb(0x66) & 3) ||
         !vmm_map_page(RCBA_WINDOW, RCBA_PAGE, VMM_PAGE_WRITABLE | VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE)) {
         console_printf("pro81-s3-aml: refused hardware regions lpc=%u igd=%u ec_status=%x\n",
-            (uint64_t)lpc_matches(), (uint64_t)igd_matches(), (uint64_t)inb(0x66));
+            (uint64_t)lpc_matches(), (uint64_t)igd_matches(NULL), (uint64_t)inb(0x66));
         return false;
     }
     sleep_aml.mapped = true;
@@ -352,7 +361,7 @@ bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, 
         console_write("pro81-s3-aml: namespace admission failed\n");
         return false;
     }
-    if (!evaluate(AML_POLICY, "\\PINI", -1)) return false;
+    if (!evaluate(AML_POLICY, "\\PINI", -1, NULL)) return false;
     if (nvs_read(sleep_aml.gnvs, 2) != 0x2710 ||
         uacpi_namespace_node_find(NULL, EC_PATH, &sleep_aml.ec) || !lock_acpi()) return false;
     sleep_aml.phase = AML_REGISTER;
@@ -370,23 +379,34 @@ bool pro81_sleep_aml_lid(bool enable) {
     sleep_aml.lid_written = false;
     if (!sleep_aml.registered || !lpc_matches()) return false;
     if (enable) sleep_aml.active_lid = true;
-    bool result = evaluate(enable ? AML_ARM : AML_DISARM, LID_PATH "._PSW", enable) && sleep_aml.lid_written;
+    bool result = evaluate(enable ? AML_ARM : AML_DISARM, LID_PATH "._PSW", enable, NULL) && sleep_aml.lid_written;
     if (!enable && result) sleep_aml.active_lid = false;
     return result;
 }
 
 bool pro81_sleep_aml_prepare(void) {
     sleep_aml.sleep_written = sleep_aml.post_written = false;
-    bool ran = evaluate(AML_PREPARE, "\\_PTS", 3);
+    bool ran = evaluate(AML_PREPARE, "\\_PTS", 3, NULL);
     console_printf("pro81-s3-aml: pts ec=%u gpio=%u post=%u\n",
         (uint64_t)sleep_aml.sleep_written, (uint64_t)sleep_aml.gpio_written, (uint64_t)sleep_aml.post_written);
     return ran && sleep_aml.sleep_written && sleep_aml.gpio_written && sleep_aml.post_written;
 }
 
-bool pro81_sleep_aml_wake(void) {
+bool pro81_sleep_aml_wake(pro81_wake_trace_fn trace) {
     sleep_aml.sleep_written = sleep_aml.post_written = false;
-    if (!lpc_matches() || !igd_matches()) return false;
-    bool ran = evaluate(AML_WAKE, "\\_WAK", 3);
+    if (trace) trace(PRO81_WAK_LPC_CHECK);
+    if (!lpc_matches()) {
+        if (trace) trace(PRO81_WAK_HARDWARE_REFUSED);
+        console_write("pro81-s3-aml: wake LPC check refused\n");
+        return false;
+    }
+    if (trace) trace(PRO81_WAK_GRAPHICS_PCI_CHECK);
+    if (!igd_matches(trace)) {
+        if (trace) trace(PRO81_WAK_HARDWARE_REFUSED);
+        console_write("pro81-s3-aml: wake graphics check refused\n");
+        return false;
+    }
+    bool ran = evaluate(AML_WAKE, "\\_WAK", 3, trace);
     console_printf("pro81-s3-aml: wak ec=%u chipset_writes=%u post=%u\n",
         (uint64_t)sleep_aml.sleep_written, (uint64_t)sleep_aml.wake_disable_writes, (uint64_t)sleep_aml.post_written);
     return ran && sleep_aml.sleep_written && sleep_aml.wake_disable_writes == 5 && sleep_aml.post_written;
