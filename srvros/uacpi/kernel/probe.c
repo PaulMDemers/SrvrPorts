@@ -2,6 +2,7 @@
 #include <srvros/acpi.h>
 #include <srvros/console.h>
 #include <srvros/heap.h>
+#include <srvros/initramfs.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/timer.h>
@@ -9,6 +10,7 @@
 #include <uacpi/uacpi.h>
 #include <uacpi/acpi.h>
 #include <uacpi/context.h>
+#include <uacpi/namespace.h>
 #include <uacpi/osi.h>
 #include <uacpi/tables.h>
 #include <stddef.h>
@@ -27,6 +29,11 @@ static uint64_t root_physical,errors,denied,writes;
 static bool ran,initialized;
 static const struct aml_live_ops *live_ops;
 static struct limine_memmap_response *memory_map;
+static struct {
+    bool active;
+    uacpi_namespace_node *cpu;
+    pro81_wake_trace_fn trace;
+} early_wake;
 static void bytes_copy(void *to,const void *from,size_t size) { uint8_t *d=to;const uint8_t *s=from;while(size--) *d++=*s++; }
 static bool contains(uint64_t base,uint64_t size,uint64_t address,uint64_t length) { return address>=base && address-base<=size && length<=size-(address-base); }
 static struct memory_copy *copy_memory(uint64_t address,size_t size,bool region,const void *source) {
@@ -80,8 +87,44 @@ void uacpi_kernel_stall(uacpi_u8 us) { timer_delay_us(us); }
 void uacpi_kernel_sleep(uacpi_u64 ms) {
     /* The resource probe never needs long firmware sleeps. Record unsupported
      * behavior rather than trusting the result of a skipped sleep. */
-    if(ms>100) { errors++;return; }
-    timer_delay_us(ms*1000);scheduler_yield();
+    if (!early_wake.active) {
+        if (ms > 100) { errors++;return; }
+        timer_delay_us(ms * 1000);
+        scheduler_yield();
+        return;
+    }
+    if (early_wake.trace) early_wake.trace(PRO81_WAK_PNOT_SLEEP_ENTER);
+    uint64_t started = timer_monotonic_us();
+    bool complete = ms <= 100 && timer_delay_us(ms * 1000);
+    if (early_wake.trace)
+        early_wake.trace(complete ? PRO81_WAK_PNOT_SLEEP_COMPLETE : PRO81_WAK_PNOT_SLEEP_FAILED);
+    console_printf("pro81-s3-aml: early-sleep ms=%u elapsed_us=%u complete=%u\n",
+        ms, timer_monotonic_us() - started, (uint64_t)complete);
+    if (!complete) errors++;
+}
+
+/* The kernel link wraps Notify at the interpreter boundary, including
+ * notifications which return without a registered listener. */
+uacpi_status __real_uacpi_notify_all(uacpi_namespace_node *node, uacpi_u64 value);
+uacpi_status __wrap_uacpi_notify_all(uacpi_namespace_node *node, uacpi_u64 value) {
+    if (!early_wake.trace || early_wake.cpu != node || (value != 0x80 && value != 0x81))
+        return __real_uacpi_notify_all(node, value);
+    early_wake.trace(value == 0x80 ? PRO81_WAK_PNOT_NOTIFY_80_ENTER : PRO81_WAK_PNOT_NOTIFY_81_ENTER);
+    uacpi_status result = __real_uacpi_notify_all(node, value);
+    early_wake.trace(value == 0x80 ? PRO81_WAK_PNOT_NOTIFY_80_RETURN : PRO81_WAK_PNOT_NOTIFY_81_RETURN);
+    return result;
+}
+
+uacpi_status aml_probe_execute_early_wake(const char *method, const uacpi_object_array *arguments,
+    const char *notify_path, pro81_wake_trace_fn trace) {
+    early_wake.active = true;
+    early_wake.trace = trace;
+    if (trace) (void)uacpi_namespace_node_find(NULL, notify_path, &early_wake.cpu);
+    uacpi_status result = uacpi_execute(NULL, method, arguments);
+    early_wake.active = false;
+    early_wake.cpu = NULL;
+    early_wake.trace = NULL;
+    return result;
 }
 uacpi_handle uacpi_kernel_create_semaphore(uacpi_u32 units) { uacpi_u32 *s=uacpi_kernel_alloc(sizeof(*s));if(s) *s=units;return s; }
 void uacpi_kernel_free_semaphore(uacpi_handle s) { uacpi_kernel_free(s); }
@@ -237,6 +280,30 @@ bool aml_probe_close(void) {
     copy_count=copy_bytes=0;memory_map=NULL;
     return aml_probe_clean() && !heap_bytes;
 }
+
+bool pro81_pnot_q35_fixture(void *rsdp, const struct limine_memmap_response *map,
+    pro81_wake_trace_fn trace) {
+    const struct initramfs_file *aml = initramfs_find("/pnot-fixture.aml");
+    if (!aml || aml->size < sizeof(struct acpi_sdt_hdr)) return false;
+    const struct acpi_sdt_hdr *header = (const void *)aml->data;
+    if (header->length != aml->size ||
+        header->signature[0] != 'S' || header->signature[1] != 'S' ||
+        header->signature[2] != 'D' || header->signature[3] != 'T') return false;
+    if (!aml_probe_open(rsdp, (struct limine_memmap_response *)map, NULL)) return false;
+    uacpi_table table;
+    uacpi_status status = uacpi_table_install((void *)aml->data, &table);
+    if (status == UACPI_STATUS_OK) {
+        status = uacpi_table_load(table.index);
+        uacpi_table_unref(&table);
+    }
+    if (status == UACPI_STATUS_OK)
+        status = aml_probe_execute_early_wake("\\PWAK", NULL, "\\PNCP", trace);
+    bool clean = aml_probe_close();
+    console_printf("s3-fixture: pnot_aml_status=%s clean=%u\n",
+        uacpi_status_to_string(status), (uint64_t)clean);
+    return status == UACPI_STATUS_OK && clean;
+}
+
 bool aml_probe_run(void *rsdp,struct limine_memmap_response *map) {
     console_write("aml-probe: isolated uACPI 7.0.0; private firmware/PCI snapshots, no EC/SCI or hardware writes\n");
     uint64_t started=timer_monotonic_us();

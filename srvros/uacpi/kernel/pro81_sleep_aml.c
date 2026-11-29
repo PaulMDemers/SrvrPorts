@@ -120,27 +120,20 @@ static bool lpc_matches(void) {
         (pci_read_config16(sleep_aml.lpc, 0x82) & 0x0800);
 }
 
-static bool igd_matches(pro81_wake_trace_fn trace) {
+static bool igd_matches(void) {
     if (pci_read_config32(sleep_aml.gpu, 0) != 0x01268086 ||
         pci_read_config32(sleep_aml.gpu, 0xfc) != IGD_BASE) return false;
-    if (trace) trace(PRO81_WAK_GRAPHICS_NVS_CHECK);
     return nvs_read(sleep_aml.gnvs + 0xaa, 4) == IGD_BASE &&
         !memcmp((const void *)sleep_aml.igd, "IntelGraphicsMem", 16) &&
         nvs_read(sleep_aml.igd + 16, 4) == 8;
 }
 
 static void *sleep_map(uacpi_phys_addr base, uacpi_size length) {
-    if (base == GNVS_BASE && length == 0x173) {
-        trace_wake_access(PRO81_WAK_GNVS_MAP);
-        return (void *)sleep_aml.gnvs;
-    }
+    if (base == GNVS_BASE && length == 0x173) return (void *)sleep_aml.gnvs;
     if (base == IGD_BASE && length == 0x2000) return (void *)sleep_aml.igd;
     /* uACPI uses the returned address for offset arithmetic. Only the
      * 0x3000 page is mapped and sleep_mmio gates the individual access. */
-    if (base == RCBA_BASE && length == 0x4000) {
-        trace_wake_access(PRO81_WAK_RCBA_MAP);
-        return (void *)(RCBA_WINDOW - 0x3000);
-    }
+    if (base == RCBA_BASE && length == 0x4000) return (void *)(RCBA_WINDOW - 0x3000);
     return NULL;
 }
 
@@ -317,11 +310,9 @@ static void unlock_acpi(void) {
 static bool evaluate(enum aml_phase phase, const char *method, int argument, pro81_wake_trace_fn trace) {
     if (trace) trace(PRO81_WAK_LOCK_WAIT);
     if (!lock_acpi()) {
-        if (trace) trace(PRO81_WAK_LOCK_REFUSED);
         console_printf("pro81-s3-aml: method=%s refused before execution\n",method);
         return false;
     }
-    if (trace) trace(PRO81_WAK_LOCK_ACQUIRED);
     sleep_aml.phase = phase;
     uacpi_object *object = argument >= 0 ? uacpi_object_create_integer(argument) : NULL;
     uacpi_object_array arguments = {&object, 1};
@@ -329,7 +320,9 @@ static bool evaluate(enum aml_phase phase, const char *method, int argument, pro
     if (argument < 0 || object) {
         if (trace) trace(PRO81_WAK_AML_ENTERED);
         sleep_aml.access_trace = trace;
-        result = uacpi_execute(NULL, method, object ? &arguments : NULL);
+        result = phase == AML_WAKE
+            ? aml_probe_execute_early_wake(method, &arguments, "\\_PR.CPU0", trace)
+            : uacpi_execute(NULL, method, object ? &arguments : NULL);
         sleep_aml.access_trace = NULL;
         if (trace) trace(PRO81_WAK_AML_RETURNED);
     }
@@ -374,10 +367,10 @@ bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, 
     sleep_aml.gnvs = pmm_phys_to_virt(GNVS_BASE);
     sleep_aml.igd = pmm_phys_to_virt(IGD_BASE);
     sleep_aml.global_lock = pmm_phys_to_virt(facs + 16);
-    if (!lpc_matches() || !igd_matches(NULL) || (inb(0x66) & 3) ||
+    if (!lpc_matches() || !igd_matches() || (inb(0x66) & 3) ||
         !vmm_map_page(RCBA_WINDOW, RCBA_PAGE, VMM_PAGE_WRITABLE | VMM_PAGE_CACHE_DISABLE | VMM_PAGE_NO_EXECUTE)) {
         console_printf("pro81-s3-aml: refused hardware regions lpc=%u igd=%u ec_status=%x\n",
-            (uint64_t)lpc_matches(), (uint64_t)igd_matches(NULL), (uint64_t)inb(0x66));
+            (uint64_t)lpc_matches(), (uint64_t)igd_matches(), (uint64_t)inb(0x66));
         return false;
     }
     sleep_aml.mapped = true;
@@ -424,14 +417,13 @@ bool pro81_sleep_aml_prepare(void) {
 
 bool pro81_sleep_aml_wake(pro81_wake_trace_fn trace) {
     sleep_aml.sleep_written = sleep_aml.post_written = false;
-    if (trace) trace(PRO81_WAK_LPC_CHECK);
+    if (trace) trace(PRO81_WAK_HARDWARE_CHECK);
     if (!lpc_matches()) {
         if (trace) trace(PRO81_WAK_HARDWARE_REFUSED);
         console_write("pro81-s3-aml: wake LPC check refused\n");
         return false;
     }
-    if (trace) trace(PRO81_WAK_GRAPHICS_PCI_CHECK);
-    if (!igd_matches(trace)) {
+    if (!igd_matches()) {
         if (trace) trace(PRO81_WAK_HARDWARE_REFUSED);
         console_write("pro81-s3-aml: wake graphics check refused\n");
         return false;
