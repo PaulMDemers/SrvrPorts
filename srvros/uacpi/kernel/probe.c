@@ -281,17 +281,23 @@ bool aml_probe_close(void) {
     return aml_probe_clean() && !heap_bytes;
 }
 
-bool pro81_pnot_q35_fixture(void *rsdp, const struct limine_memmap_response *map,
-    pro81_wake_trace_fn trace) {
-    const struct initramfs_file *aml = initramfs_find("/pnot-fixture.aml");
-    if (!aml || aml->size < sizeof(struct acpi_sdt_hdr)) return false;
-    const struct acpi_sdt_hdr *header = (const void *)aml->data;
-    if (header->length != aml->size ||
-        header->signature[0] != 'S' || header->signature[1] != 'S' ||
-        header->signature[2] != 'D' || header->signature[3] != 'T') return false;
+/* A platform that has also restored its hardware can explicitly reuse the
+ * adapter. The ordinary isolated probe keeps its one-shot policy. */
+bool aml_probe_rearm(void) {
+    if (!ran || initialized || live_ops || memory_map || copy_count || copy_bytes ||
+        heap_bytes || early_wake.active || early_wake.cpu || early_wake.trace || !aml_probe_clean())
+        return false;
+    pci_count = 0;
+    root_physical = writes = 0;
+    ran = false;
+    return true;
+}
+
+static bool pnot_fixture_cycle(void *rsdp, const struct limine_memmap_response *map,
+    const void *aml, pro81_wake_trace_fn trace) {
     if (!aml_probe_open(rsdp, (struct limine_memmap_response *)map, NULL)) return false;
     uacpi_table table;
-    uacpi_status status = uacpi_table_install((void *)aml->data, &table);
+    uacpi_status status = uacpi_table_install((void *)aml, &table);
     if (status == UACPI_STATUS_OK) {
         status = uacpi_table_load(table.index);
         uacpi_table_unref(&table);
@@ -302,6 +308,20 @@ bool pro81_pnot_q35_fixture(void *rsdp, const struct limine_memmap_response *map
     console_printf("s3-fixture: pnot_aml_status=%s clean=%u\n",
         uacpi_status_to_string(status), (uint64_t)clean);
     return status == UACPI_STATUS_OK && clean;
+}
+
+bool pro81_pnot_q35_fixture(void *rsdp, const struct limine_memmap_response *map,
+    pro81_wake_trace_fn trace) {
+    const struct initramfs_file *aml = initramfs_find("/pnot-fixture.aml");
+    if (!aml || aml->size < sizeof(struct acpi_sdt_hdr)) return false;
+    const struct acpi_sdt_hdr *header = (const void *)aml->data;
+    if (header->length != aml->size ||
+        header->signature[0] != 'S' || header->signature[1] != 'S' ||
+        header->signature[2] != 'D' || header->signature[3] != 'T') return false;
+    bool repeated = pnot_fixture_cycle(rsdp, map, aml->data, trace) &&
+        aml_probe_rearm() && pnot_fixture_cycle(rsdp, map, aml->data, NULL);
+    console_printf("s3-fixture: aml_reopened=%u\n", (uint64_t)repeated);
+    return repeated;
 }
 
 bool aml_probe_run(void *rsdp,struct limine_memmap_response *map) {

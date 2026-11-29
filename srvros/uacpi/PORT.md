@@ -90,6 +90,11 @@ known MacBook resource paths and `PINI` only in the isolated namespace; changes
 to GNVS/PCI copies are discarded. Diagnostic error/denial/leak counts accompany
 the result. Firmware snapshots and the interpreter are released afterwards.
 
+The MacBookPro8,1 S3 adapter can reopen its scoped Apple namespace after
+verified EC and GPIO rollback, namespace retirement, and RCBA unmapping.
+The Q35 S3 fixture exercises two complete namespace lifetimes. The ordinary
+one-shot AML probe retains its one-run-per-boot behavior.
+
 Host tests compile our own ASL fixture and cover resource values, `_OSI`, private
 snapshot writes, missing objects, bad checksums, denied I/O and loop deadlines.
 `tools/aml_probe_smoke.py` runs the native adapter in QEMU; `--fixture` adds our

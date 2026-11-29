@@ -26,5 +26,6 @@ bool aml_probe_open(void *rsdp, struct limine_memmap_response *map,
     const struct aml_live_ops *live);
 bool aml_probe_clean(void);
 bool aml_probe_close(void);
+bool aml_probe_rearm(void);
 uacpi_status aml_probe_execute_early_wake(const char *method, const uacpi_object_array *arguments,
     const char *notify_path, pro81_wake_trace_fn trace);

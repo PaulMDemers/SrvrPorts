@@ -40,6 +40,7 @@ static struct {
     bool active_lid, lid_originally_enabled, osys_written;
     unsigned wake_disable_writes;
 } sleep_aml;
+static bool sleep_aml_poisoned;
 
 static void trace_wake_access(enum pro81_wake_checkpoint checkpoint) {
     if (sleep_aml.access_trace) sleep_aml.access_trace(checkpoint);
@@ -338,6 +339,10 @@ static bool evaluate_sleep_method(enum aml_phase phase, const char *method, int 
 }
 
 bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, uint64_t facs) {
+    if (sleep_aml_poisoned || sleep_aml.mapped || sleep_aml.opened) {
+        console_write("pro81-s3-aml: refused uncleared prior session\n");
+        return false;
+    }
     if (!rsdp || !map || !facs || !firmware_matches()) {
         console_write("pro81-s3-aml: refused firmware table profile\n");
         return false;
@@ -442,15 +447,19 @@ bool pro81_sleep_aml_close(void) {
     bool restored = !sleep_aml.active_lid || pro81_sleep_aml_lid(false);
     /* A refused _WAK can stop before reaching ECSS. Reclaim only the
      * sleep-state byte this session would have changed. */
-    if (sleep_aml.registered && lpc_matches() && lock_acpi()) {
-        uint8_t state = 0;
-        bool state_restored = ec_transfer(false, 0x10, &state);
-        if (state_restored && state == 3) {
-            state = 0;
-            state_restored = ec_transfer(true, 0x10, &state) && ec_transfer(false, 0x10, &state);
+    if (sleep_aml.registered) {
+        bool state_restored = false;
+        if (lpc_matches() && lock_acpi()) {
+            uint8_t state = 0;
+            state_restored = ec_transfer(false, 0x10, &state);
+            if (state_restored && state == 3) {
+                state = 0;
+                state_restored = ec_transfer(true, 0x10, &state) && ec_transfer(false, 0x10, &state);
+            }
+            state_restored = state_restored && state == 0;
+            unlock_acpi();
         }
-        restored = restored && state_restored && state == 0;
-        unlock_acpi();
+        restored = restored && state_restored;
     }
     if (sleep_aml.registered) {
         bool locked = lock_acpi();
@@ -478,5 +487,12 @@ bool pro81_sleep_aml_close(void) {
     }
     uint64_t address = 0;
     bool unmapped = vmm_unmap_page(RCBA_WINDOW, &address) && address == RCBA_PAGE;
-    return restored && unmapped;
+    bool clean = restored && unmapped;
+    if (sleep_aml.opened) {
+        clean = clean && aml_probe_rearm();
+        console_printf("pro81-s3-aml: session_rearmed=%u\n", (uint64_t)clean);
+    }
+    sleep_aml_poisoned = !clean;
+    if (clean) sleep_aml = (typeof(sleep_aml)){0};
+    return clean;
 }
