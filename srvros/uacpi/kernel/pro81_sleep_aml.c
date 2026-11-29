@@ -157,6 +157,13 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
         trace_wake_access(PRO81_WAK_RCBA_READBACK);
         return *reg == *value;
     }
+    /* PNOT reads the firmware's processor count during _WAK. */
+    if (offset == 0x29 && width == 1 && !write && phase == AML_WAKE) {
+        trace_wake_access(PRO81_WAK_GNVS_TCNT_READ);
+        *value = nvs_read(pointer, 1);
+        console_printf("pro81-s3-aml: wak tcnt=%u\n", (uint64_t)*value);
+        return true;
+    }
     if (!write && offset >= 0xaa && offset < 0xae && width <= 0xae - offset &&
         (phase == AML_LOAD || phase == AML_REGISTER || phase == AML_WAKE)) {
         /* ASLB matched GNVS, the graphics PCI register and the NVS header.
@@ -173,12 +180,7 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
     uintptr_t igd_offset = address - (uintptr_t)sleep_aml.igd;
     bool clid = igd_offset >= 0x1ac && igd_offset < 0x1b0 && width <= 0x1b0 - igd_offset &&
         (phase == AML_REGISTER || phase == AML_WAKE);
-    if (!(policy || post || lid_power || clid)) {
-        /* PNOT asks for TCNT. Record the attempt without opening that field. */
-        if (!write && offset == 0x29 && width == 1)
-            trace_wake_access(PRO81_WAK_GNVS_TCNT_READ_REFUSED);
-        return false;
-    }
+    if (!(policy || post || lid_power || clid)) return false;
     if (clid) trace_wake_access(PRO81_WAK_GRAPHICS_LID_ACCESS);
     else if (policy) trace_wake_access(PRO81_WAK_GNVS_OSYS_READ); /* Writes require AML_POLICY. */
     else if (post) trace_wake_access(write ? PRO81_WAK_GNVS_P80D_WRITE : PRO81_WAK_GNVS_P80D_READ);
@@ -307,7 +309,8 @@ static void unlock_acpi(void) {
     if (old & 1) outw(0x404, (inw(0x404) & ~0x2000u) | 4);
 }
 
-static bool evaluate(enum aml_phase phase, const char *method, int argument, pro81_wake_trace_fn trace) {
+static bool evaluate_sleep_method(enum aml_phase phase, const char *method, int argument,
+    pro81_wake_trace_fn trace) {
     if (trace) trace(PRO81_WAK_LOCK_WAIT);
     if (!lock_acpi()) {
         console_printf("pro81-s3-aml: method=%s refused before execution\n",method);
@@ -384,7 +387,7 @@ bool pro81_sleep_aml_open(void *rsdp, const struct limine_memmap_response *map, 
         console_write("pro81-s3-aml: namespace admission failed\n");
         return false;
     }
-    if (!evaluate(AML_POLICY, "\\PINI", -1, NULL)) return false;
+    if (!evaluate_sleep_method(AML_POLICY, "\\PINI", -1, NULL)) return false;
     if (nvs_read(sleep_aml.gnvs, 2) != 0x2710 ||
         uacpi_namespace_node_find(NULL, EC_PATH, &sleep_aml.ec) || !lock_acpi()) return false;
     sleep_aml.phase = AML_REGISTER;
@@ -402,14 +405,15 @@ bool pro81_sleep_aml_lid(bool enable) {
     sleep_aml.lid_written = false;
     if (!sleep_aml.registered || !lpc_matches()) return false;
     if (enable) sleep_aml.active_lid = true;
-    bool result = evaluate(enable ? AML_ARM : AML_DISARM, LID_PATH "._PSW", enable, NULL) && sleep_aml.lid_written;
+    bool result = evaluate_sleep_method(enable ? AML_ARM : AML_DISARM, LID_PATH "._PSW", enable, NULL) &&
+        sleep_aml.lid_written;
     if (!enable && result) sleep_aml.active_lid = false;
     return result;
 }
 
 bool pro81_sleep_aml_prepare(void) {
     sleep_aml.sleep_written = sleep_aml.post_written = false;
-    bool ran = evaluate(AML_PREPARE, "\\_PTS", 3, NULL);
+    bool ran = evaluate_sleep_method(AML_PREPARE, "\\_PTS", 3, NULL);
     console_printf("pro81-s3-aml: pts ec=%u gpio=%u post=%u\n",
         (uint64_t)sleep_aml.sleep_written, (uint64_t)sleep_aml.gpio_written, (uint64_t)sleep_aml.post_written);
     return ran && sleep_aml.sleep_written && sleep_aml.gpio_written && sleep_aml.post_written;
@@ -428,7 +432,7 @@ bool pro81_sleep_aml_wake(pro81_wake_trace_fn trace) {
         console_write("pro81-s3-aml: wake graphics check refused\n");
         return false;
     }
-    bool ran = evaluate(AML_WAKE, "\\_WAK", 3, trace);
+    bool ran = evaluate_sleep_method(AML_WAKE, "\\_WAK", 3, trace);
     console_printf("pro81-s3-aml: wak ec=%u chipset_writes=%u post=%u\n",
         (uint64_t)sleep_aml.sleep_written, (uint64_t)sleep_aml.wake_disable_writes, (uint64_t)sleep_aml.post_written);
     return ran && sleep_aml.sleep_written && sleep_aml.wake_disable_writes == 5 && sleep_aml.post_written;
