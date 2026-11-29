@@ -130,7 +130,10 @@ static bool igd_matches(pro81_wake_trace_fn trace) {
 }
 
 static void *sleep_map(uacpi_phys_addr base, uacpi_size length) {
-    if (base == GNVS_BASE && length == 0x173) return (void *)sleep_aml.gnvs;
+    if (base == GNVS_BASE && length == 0x173) {
+        trace_wake_access(PRO81_WAK_GNVS_MAP);
+        return (void *)sleep_aml.gnvs;
+    }
     if (base == IGD_BASE && length == 0x2000) return (void *)sleep_aml.igd;
     /* uACPI uses the returned address for offset arithmetic. Only the
      * 0x3000 page is mapped and sleep_mmio gates the individual access. */
@@ -165,6 +168,7 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
         (phase == AML_LOAD || phase == AML_REGISTER || phase == AML_WAKE)) {
         /* ASLB matched GNVS, the graphics PCI register and the NVS header.
          * Return only the validated address while AML defines its regions. */
+        trace_wake_access(PRO81_WAK_GNVS_ASLB_READ);
         *value = (uint64_t)IGD_BASE >> (8 * (offset - 0xaa));
         return true;
     }
@@ -176,8 +180,17 @@ static bool sleep_mmio(void *pointer, unsigned width, bool write, uacpi_u64 *val
     uintptr_t igd_offset = address - (uintptr_t)sleep_aml.igd;
     bool clid = igd_offset >= 0x1ac && igd_offset < 0x1b0 && width <= 0x1b0 - igd_offset &&
         (phase == AML_REGISTER || phase == AML_WAKE);
-    if (!(policy || post || lid_power || clid)) return false;
-    trace_wake_access(clid ? PRO81_WAK_GRAPHICS_LID_ACCESS : PRO81_WAK_GNVS_ACCESS);
+    if (!(policy || post || lid_power || clid)) {
+        /* PNOT asks for TCNT. Record the attempt without opening that field. */
+        if (!write && offset == 0x29 && width == 1)
+            trace_wake_access(PRO81_WAK_GNVS_TCNT_READ_REFUSED);
+        return false;
+    }
+    if (clid) trace_wake_access(PRO81_WAK_GRAPHICS_LID_ACCESS);
+    else if (policy) trace_wake_access(PRO81_WAK_GNVS_OSYS_READ); /* Writes require AML_POLICY. */
+    else if (post) trace_wake_access(write ? PRO81_WAK_GNVS_P80D_WRITE : PRO81_WAK_GNVS_P80D_READ);
+    else if (offset == 0xf) trace_wake_access(write ? PRO81_WAK_GNVS_LIDS_WRITE : PRO81_WAK_GNVS_LIDS_READ);
+    else trace_wake_access(write ? PRO81_WAK_GNVS_PWRS_WRITE : PRO81_WAK_GNVS_PWRS_READ);
     if (write) {
         if (policy) sleep_aml.osys_written = true;
         nvs_write(pointer, width, *value);
