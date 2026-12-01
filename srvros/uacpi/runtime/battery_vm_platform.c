@@ -7,6 +7,7 @@
 #include <srvros/timer.h>
 #include <srvros/battery_diagnostic.h>
 #include <srvros/battery_service.h>
+#include <srvros/charger_policy.h>
 #include <srvros/scheduler.h>
 #include <srvros/exfat.h>
 #include <srvros/vfs.h>
@@ -21,6 +22,20 @@
 static struct battery_platform *platform;
 static uint64_t dsdt;
 static unsigned reopen_deadline_lifetimes;
+/* Scenario 93 is private to this disposable VM. Keep the transport counter
+ * across clean service reopen so a later epoch cannot erase earlier attempts. */
+/* Disposable VM instrumentation only; the native weak hook is inert. */
+void charger_policy_live_trace(const struct charger_policy_live *live,
+    const struct battery_service_status *status) {
+    console_printf("charger-policy-event: enabled=%u action=%s reason=%u state=%u epoch=%u generation=%u flags=%u age_us=%u transitions=%u\n",
+        (uint64_t)live->policy.enabled,live->policy.hold?"inhibit-charge":"firmware",
+        (uint64_t)live->reason,(uint64_t)status->state,status->epoch,
+        status->sample.generation,(uint64_t)status->flags,status->age_us,
+        live->transitions);
+}
+static unsigned preview_lifetimes;
+static uint64_t preview_charger_commands;
+
 static struct {
     uint8_t memory[256], mode,address,output,foreign_status[2],foreign_enable[2];
     uint16_t words[32];
@@ -31,6 +46,12 @@ static struct {
     bool obf,pending,io_started,io_entered,irq_injected,target_armed,alarm_sent,ack_stall,stop_injected;
     uint8_t injected_gpe;
 } model;
+void battery_vm_preview_receipt(void) {
+    if(model.fault!=93)return;
+    console_printf("battery-vm-preview: receipt lifetime=%u charger_commands=%u\n",
+        (uint64_t)preview_lifetimes,preview_charger_commands);
+}
+
 static uint64_t irq_save(void){uint64_t f;__asm__ volatile("pushfq; popq %0; cli":"=r"(f)::"memory");return f;}
 static void irq_restore(uint64_t f){if(f&(1ull<<9))__asm__ volatile("sti":::"memory");}
 /* Only this VM platform can mutate a mounted workspace during the test.
@@ -243,6 +264,17 @@ static void write_data(void *c,uint8_t v){
         }
         return;
     }
+    /* Reject every protocol launch to the charger address (0x09 as a
+     * 7-bit address, 0x12 on the wire), including unexpected reads. This
+     * observes a stronger boundary than counting only write protocols. */
+    if(model.fault==93 && model.address==0x20 && v &&
+       (model.memory[0x22]&0xfe)==0x12) {
+        preview_charger_commands++;
+        model.memory[0x20]=0;model.memory[0x21]=0x81;
+        console_printf("battery-vm-preview: refused-charger protocol=%u count=%u\n",
+            (uint64_t)v,preview_charger_commands);
+        return;
+    }
     model.memory[model.address]=v;
     if(model.address==0x21) {
         stop_during_alarm(true);
@@ -373,6 +405,27 @@ static void model_sample_begin(uint64_t generation) {
     model.words[10]=discharging?(uint16_t)-250:generation>6?250:0;
     model.words[13]=model.fault==16&&generation>=2&&generation<=4?101:86;
     model.pending=true;
+    if(model.fault==93) {
+        /* Initial lifetime proves both threshold directions, AC loss while
+         * held, and aging during a real pending sample. A clean second open
+         * supplies mid-band data without inheriting the previous sample. */
+        static const uint8_t soc[]={80,75,70,80,75,75,80};
+        bool first=preview_lifetimes==1;
+        bool ac=!(first && generation==5);
+        unsigned value=first ? (generation && generation<=sizeof(soc)?soc[generation-1]:80) : 75;
+        model.memory[0x60]=ac?3:1;
+        model.words[10]=ac?250:(uint16_t)-250;
+        model.words[13]=(uint16_t)value;
+        model.pending=false; /* Periodic sampling only, no synthetic SCI refresh. */
+        console_printf("battery-vm-preview: sample-begin lifetime=%u generation=%u ac=%u soc=%u at_us=%u charger_commands=%u\n",
+            (uint64_t)preview_lifetimes,generation,(uint64_t)ac,(uint64_t)value,
+            timer_monotonic_us(),preview_charger_commands);
+        if(first && generation==8) {
+            console_printf("battery-vm-preview: delay-begin lifetime=1 generation=8 at_us=%u\n",timer_monotonic_us());
+            uacpi_kernel_sleep(5000);
+            console_printf("battery-vm-preview: delay-end lifetime=1 generation=8 at_us=%u\n",timer_monotonic_us());
+        }
+    }
 }
 static void model_mode_entered(void) {
     uint16_t value=model.fault==11?1u<<8:1u<<9;
@@ -415,9 +468,10 @@ bool battery_platform_open(struct battery_platform *p,void *rsdp,struct limine_m
         const struct acpi_table_info *t=acpi_table_at(i);const struct acpi_sdt_hdr *h=pmm_phys_to_virt(t->physical_address);
         if(equal(t->signature,"DSDT",4)&&equal(h->oem_table_id,"BATTEST ",8)){if(dsdt)return false;dsdt=t->physical_address;model.fault=h->oem_revision;}
     }
-    if(!dsdt||model.fault>92||acpi_event_resources_parse(&p->events.resources,(const uint8_t *)f,f->hdr.length)||inw(0x602))return false;
+    if(!dsdt||model.fault>93||acpi_event_resources_parse(&p->events.resources,(const uint8_t *)f,f->hdr.length)||inw(0x602))return false;
     for(unsigned port=0x628;port<0x630;port++)if(inb(port))return false;
     if(model.fault==91 || model.fault==92)model.deadline_reopen=++reopen_deadline_lifetimes==2;
+    if(model.fault==93 && preview_lifetimes<UINT32_MAX)preview_lifetimes++;
     p->ec=(struct acpi_ec_resources){.data=0x62,.command=0x66,.sci=9,.smi_command=0xb2,.pm1_control=0x604,
         .gpe_status=0x620,.gpe_enable=0x628,.gpe=1,.gpe_mask=2,.acpi_enable=f->acpi_enable,.acpi_disable=f->acpi_disable,.path="\\_SB.EC"};
     /* Reproduce a real legacy-to-ACPI transition on disposable Q35. Do not
@@ -430,7 +484,7 @@ bool battery_platform_open(struct battery_platform *p,void *rsdp,struct limine_m
     p->events.fixed_enable_mask=1u<<5;p->original_control=inw(0x604);
     p->rsdp=(uintptr_t)rsdp-pmm_hhdm_offset();p->facs=f->firmware_ctrl;
     p->io=(struct ec_io){NULL,status,read_data,command,write_data};
-    model.memory[0x60]=3;model.pending=true;
+    model.memory[0x60]=3;model.pending=model.fault!=93;
     model.words[0x1a]=0x31;model.words[9]=12000;model.words[10]=(uint16_t)-250;
     model.words[13]=86;model.words[15]=4300;model.words[16]=5000;model.words[24]=6000;
     model.words[8]=2981;model.words[18]=120;model.words[19]=65535;model.words[22]=0xc0;

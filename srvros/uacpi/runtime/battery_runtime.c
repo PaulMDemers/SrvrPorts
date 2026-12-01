@@ -20,6 +20,7 @@
 #include <srvros/battery_diagnostic.h>
 #include <srvros/desktop_session.h>
 #include <srvros/battery_cache.h>
+#include <srvros/charger_policy.h>
 #include <srvros/battery_control.h>
 #include <srvros/arch.h>
 #include <srvros/workspace.h>
@@ -169,6 +170,13 @@ static void irq_restore(uint64_t f){battery_transfer_test_flags=f;}
 static uint64_t irq_save(void){uint64_t f;__asm__ volatile("pushfq; popq %0; cli":"=r"(f)::"memory");return f;}
 static void irq_restore(uint64_t f){if(f&(1ull<<9))__asm__ volatile("sti":::"memory");}
 #endif
+/* Battery owner supplies its IRQ-protected cached snapshot only when enabled. */
+static void charger_refresh_locked(void) {
+    if (!charger_policy_live_enabled_locked()) return;
+    struct battery_service_status status;
+    battery_cache_read(&service.cache,timer_monotonic_us(),&status);
+    charger_policy_live_refresh_locked(&status);
+}
 static struct battery_transfer_diagnostic transfer_failure;
 static struct battery_protocol_diagnostic first_protocol_failure;
 static void protocol_failure(unsigned kind,bool begun,int result,const struct ec_smbus_event *event) {
@@ -325,6 +333,7 @@ static __attribute__((noreturn)) void unsafe(const char *reason) {
     if(owner==OWNER_SERVICE) {
         service.cache.value.state=BATTERY_SERVICE_FAULTED;
         service.cache.value.error=BATTERY_SERVICE_CONTAINMENT;
+        charger_refresh_locked();
     }
     /* Recheck with scheduling excluded: arming while parked is not a lease on
      * future filesystem ownership. Never try to flush from this fatal context. */
@@ -542,6 +551,7 @@ static void mark_quarantined(void) {
     service.cache.value.state=BATTERY_SERVICE_FAULTED;
     service.cache.value.error=BATTERY_SERVICE_CONTAINMENT;
     service.cache.value.flags&=~BATTERY_CACHE_SAMPLING;
+    charger_refresh_locked();
     scheduler_wake_all(&service.progress);
 }
 /* Read only the pinned interpreter's Global Lock and our serialized protocol
@@ -945,6 +955,7 @@ static void smbus_query_work(void) {
         runtime.smbus_refresh=true;service.cache.last_attempt_ok=false;
         struct battery_service_status invalidated;
         battery_cache_read(&service.cache,timer_monotonic_us(),&invalidated);
+        charger_policy_live_refresh_locked(&invalidated);
         scheduler_wake_all(&service.wake);irq_restore(f);
         if(invalidated.flags&BATTERY_CACHE_FRESH)unsafe("SMBus cache invalidation");
         if(!continuous_home && !smbus_transitions)console_printf(compact_smbus_records()?"smbus-i:%u,%u,%u\n":"battery-smbus: invalidate generation=%u cached=%u valid=%u fresh=0\n",
@@ -1002,6 +1013,7 @@ static void query_work(void *ctx) {
                 mask_sources();runtime.query_scheduled=false;query_phase(SCI_QUERY_IDLE);
                 service.stop=true;service.cache.value.state=BATTERY_SERVICE_FAULTED;
                 service.cache.value.error=BATTERY_SERVICE_CONTAINMENT;
+                charger_refresh_locked();
                 scheduler_wake_all(&service.wake);irq_restore(f);return;
             }
         }
@@ -1093,6 +1105,9 @@ static void operation(uacpi_work_handler fn,uint64_t ms,const char *phase) {
     if(!acpi_worker_enqueue(&runtime.worker,&runtime.operation,UACPI_WORK_NOTIFICATION,fn,NULL))unsafe("operation admission");
     uint64_t deadline=timer_monotonic_us()+ms*1000;
     while(!acpi_worker_drain(&runtime.worker,50)) {
+        if(owner==OWNER_SERVICE) {
+            uint64_t f=irq_save();charger_refresh_locked();irq_restore(f);
+        }
         if(runtime.platform.model_owner_irq)runtime.platform.model_owner_irq();
         check_foreign_event();
         if(runtime.budget.active&&!ec_query_budget_check(&runtime.budget,timer_monotonic_us()))unsafe("independent query deadline");
@@ -1240,6 +1255,7 @@ static void service_finish(enum battery_service_state state,enum battery_service
     uint64_t f=irq_save();
     service.cache.value.state=state;service.cache.value.error=error;
     service.cache.value.flags&=~BATTERY_CACHE_SAMPLING;
+    charger_refresh_locked();
     service.running=false;service.finishing=false;owner=OWNER_NONE;
     scheduler_wake_all(&service.progress);
     irq_restore(f);
@@ -1272,6 +1288,7 @@ static void service_main(void *arg) {
     }
     uint64_t f=irq_save();
     if(!service.stop)service.cache.value.state=BATTERY_SERVICE_ACTIVE;
+    charger_refresh_locked();
     irq_restore(f);
     uint64_t next_sample=0;
     for(;;) {
@@ -1294,12 +1311,14 @@ static void service_main(void *arg) {
             if(!(smbus_study || smbus_capture || mounted_home) || runtime.sampler.sample.generation>runtime.smbus_invalid_through)
             (void)battery_cache_publish(&service.cache,&runtime.sampler.sample,
                 runtime.ac_present,runtime.ac_coherent,runtime.ac_sampled_us,timer_monotonic_us());
+            charger_refresh_locked();
             irq_restore(f);
             next_sample=timer_monotonic_us()+BATTERY_SERVICE_INTERVAL_US;
         }
         /* One service-thread writer orders periodic and final records. A
          * preempted session-owner snapshot must not appear after retirement. */
         continuous_events_report(false);
+        f=irq_save();charger_refresh_locked();irq_restore(f);
         /* Retain the independent query watchdog while sleeping between polls.
          * The engaged owner/worker may run through storage service windows. */
         if(!scheduler_wait_timeout(&service.wake,stop_requested,NULL,timer_ticks()+5))
@@ -1324,6 +1343,7 @@ bool battery_service_start(void *rsdp,struct limine_memmap_response *map) {
     }
     owner=OWNER_SERVICE;
     battery_cache_begin(&service.cache,service.cache.value.epoch+1);
+    charger_refresh_locked();
     service.stop=false;service.finishing=false;service.running=true;service.identity=0;service.rsdp=rsdp;service.map=map;
     /* Wait queues retain sleepers from an earlier epoch until they wake. Do
      * not clear their masks when admitting a new lifetime. */
@@ -1339,6 +1359,7 @@ bool battery_service_stop(uint64_t timeout_ms) {
     uint64_t f=irq_save(),epoch=service.cache.value.epoch;
     if(!service.running){irq_restore(f);return true;}
     service.stop=true;if(!runtime.query_receipt.refused)service.cache.value.state=BATTERY_SERVICE_STOPPING;
+    charger_refresh_locked();
     scheduler_wake_all(&service.wake);
     uint64_t caller=scheduler_current_thread_id();
     if(!timeout_ms||!(f&(1ull<<9))||caller==service.identity||caller==runtime.worker.identity){irq_restore(f);return false;}
@@ -2532,7 +2553,25 @@ bool battery_home_session_diagnostic_run(void *rsdp,struct limine_memmap_respons
     bounded_home_session=false;
     return ok;
 }
+/* The disposable charger-preview model overrides this SMBus receipt. */
+__attribute__((weak)) void battery_vm_preview_receipt(void) {}
+
 void acpi_runtime_test_command(const char *args) {
+    bool preview_start=command_is(args,"battery-preview-start");
+    if(preview_start || command_is(args,"battery-preview-stop")) {
+        if(!battery_platform_workspace_study_allowed()) {
+            console_write("battery-preview-test: REFUSED VM-only fixture\n");return;
+        }
+        if(preview_start) {
+            bool admitted=battery_service_start(rsdp_request.response?rsdp_request.response->address:NULL,
+                memmap_request.response);
+            console_write(admitted?"battery-preview-test: started\n":"battery-preview-test: start refused\n");
+        } else if(battery_service_stop(35000)) {
+            battery_vm_preview_receipt();
+            console_write("battery-preview-test: stopped\n");
+        } else console_write("battery-preview-test: stop failed\n");
+        return;
+    }
     if(command_is(args,"battery-home-desktop")) {
         if(!battery_platform_workspace_study_allowed() || desktop_home || continuous_home || workspace_log_active()) {
             console_write("battery-home-desktop: REFUSED VM-only idle logger session\n");return;
