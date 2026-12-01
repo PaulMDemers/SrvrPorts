@@ -3,6 +3,9 @@
 This repository mounts at `ports/` in SrvrOS and is the staging area for third-party libraries and applications
 that will be brought up on srvros through the POSIX-compat layer.
 
+Start with [AGENTS.md](AGENTS.md), the [port development guide](docs/development.md)
+and the [port adaptation skill](.agents/skills/srvrports-adaptation/SKILL.md).
+
 ## Upstream Source
 
 - `upstream/patch`: GNU Patch 2.8.1 release snapshot; see [port contract](srvros/patch/PORT.md).
@@ -28,7 +31,7 @@ that will be brought up on srvros through the POSIX-compat layer.
 - `upstream/sqlite`: SQLite amalgamation snapshot, pinned to `3.53.1`.
 - `upstream/node`: Node.js runtime source, pinned to `v24.16.0` LTS.
 
-Port manifests for srvros-local staging tools live under `ports/srvros/*/PORT.md`.
+Port manifests for srvros-local staging tools live under `srvros/*/PORT.md`.
 They record what is intentionally local, which upstream target it is preparing
 for, and which compatibility gaps remain.
 
@@ -61,8 +64,8 @@ The VFS maps SQLite shared/reserved/pending/exclusive states onto srvros
 advisory byte-range locks.
 
 Node.js is staged as a pinned upstream source checkout for the long-running
-runtime port. The first probe is documented in `docs/node-port.md` and
-`ports/srvros/node/PORT.md`; it confirms that upstream configure does not yet
+runtime port. The first probe is documented in the [OS Node port guide](https://github.com/PaulMDemers/SrvrOS/blob/main/docs/node-port.md) and
+[the port contract](srvros/node/PORT.md); it confirms that upstream configure does not yet
 recognize `--dest-os=srvros`, while a stripped Linux stand-in profile can
 generate a build graph. The previous port gitlink was unavailable; the checkout
 was restored to clean upstream. Later runtime milestones in the port notes are
