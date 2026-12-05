@@ -19,6 +19,7 @@
 [submodule "upstream/node"]
 	path = upstream/node
 	url = https://github.com/nodejs/node.git
+	shallow = true
 [submodule "upstream/awk"]
 	path = upstream/awk
 	url = https://github.com/onetrueawk/awk.git
