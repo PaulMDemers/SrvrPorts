@@ -1,3 +1,4 @@
 # Unified diffs retain required blank context lines, including at EOF.
 srvros/webkit/*.patch whitespace=-blank-at-eol,-blank-at-eof
 srvros/libcxx/patches/*.patch whitespace=-blank-at-eol
+srvros/node/patches/*.patch whitespace=-blank-at-eol

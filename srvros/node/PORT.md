@@ -14,6 +14,33 @@
 - Commit: `c7d10158bc31036de6783d66beaaaf551e3167aa`
 - Source: `ports/upstream/node`
 
+For bounded local source history in a fresh standalone SrvrPorts clone, do not
+recursively initialize every upstream repository. Initialize only Node with an
+explicit depth limit:
+
+```sh
+git clone https://github.com/PaulMDemers/SrvrPorts.git
+cd SrvrPorts
+git submodule update --init --depth 1 -- upstream/node
+```
+
+The `.gitmodules` shallow hint also helps recursive clones. It may still fetch
+substantial history when the pinned commit is behind Node's default branch tip;
+the explicit `--depth 1` command is the bounded standalone setup. Existing full
+submodule clones retain their already-fetched history. SrvrOS builds continue to
+use the normal recursive submodule setup in the OS development guide.
+
+The local patch queue stays outside the upstream checkout and is replayed with
+`./srvros/node/apply-patches.sh` from the standalone SrvrPorts root, or
+`ports/srvros/node/apply-patches.sh` from the SrvrOS root. The script checks that
+the checkout matches the recorded pin before applying the current patch. Add
+adaptations as reviewable patch files and update the script to apply them in a
+deliberate order. Start from a clean checkout of the recorded pin when
+validating a changed patch.
+
+If Node is uninitialized, the script prints the explicit depth-limited init
+command. Run it from the SrvrPorts root before applying patches.
+
 ## Status
 
 This is an exploratory source staging point. Node has not been built for srvros
