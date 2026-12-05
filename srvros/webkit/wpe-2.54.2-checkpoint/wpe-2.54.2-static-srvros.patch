@@ -1,0 +1,1068 @@
+--- a/Source/JavaScriptCore/PlatformWPE.cmake
++++ b/Source/JavaScriptCore/PlatformWPE.cmake
+@@ -1,5 +1,9 @@
+ include(GLib.cmake)
+ include(inspector/remote/GLib.cmake)
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC)
++    list(APPEND JavaScriptCore_LIBRARIES GLib::Module GLib::Gio GLib::Object)
++endif ()
+ 
+ list(APPEND JavaScriptCore_PRIVATE_DEFINITIONS
+     PKGLIBDIR="${CMAKE_INSTALL_FULL_LIBDIR}/wpe-webkit-${WPE_API_VERSION}"
+@@ -9,3 +13,13 @@
+     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/wpe-webkit-${WPE_API_VERSION}/jsc"
+     COMPONENT "Development"
+ )
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC)
++    string(LENGTH "${SRVROS_JSC_BUILD_IDENTIFIER}" identity_length)
++    if (NOT identity_length EQUAL 64 OR NOT SRVROS_JSC_BUILD_IDENTIFIER MATCHES "^[0-9a-f]+$")
++        message(FATAL_ERROR "SrvrOS requires a SHA-256 JSC build identifier")
++    endif ()
++    file(CONFIGURE
++        OUTPUT "${JavaScriptCore_DERIVED_SOURCES_DIR}/SrvrOSJSCBuildIdentity.h"
++        CONTENT "#define SRVROS_JSC_BUILD_IDENTIFIER \"${SRVROS_JSC_BUILD_IDENTIFIER}\"\n")
++endif ()
+--- a/Source/JavaScriptCore/heap/BlockDirectory.cpp
++++ b/Source/JavaScriptCore/heap/BlockDirectory.cpp
+@@ -69,7 +69,7 @@
+     // FIXME: We should figure out a solution for Windows and PlayStation.
+     // QNX doesn't have mincore(), though the information can be had. But since all mapped
+     // pages are resident, does it matter?
+-#if OS(UNIX) && !PLATFORM(PLAYSTATION) && !OS(QNX) && !OS(HAIKU)
++#if OS(UNIX) && !PLATFORM(PLAYSTATION) && !OS(QNX) && !OS(HAIKU) && !OS(SRVROS)
+     size_t pageSize = WTF::pageSize();
+     ASSERT(!(MarkedBlock::blockSize % pageSize));
+     auto numberOfPagesInMarkedBlock = MarkedBlock::blockSize / pageSize;
+--- a/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
++++ b/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
+@@ -24,6 +24,10 @@
+  */
+ 
+ #include "config.h"
++
++#if OS(SRVROS)
++#include "SrvrOSJSCBuildIdentity.h"
++#endif
+ #include "JSCBytecodeCacheVersion.h"
+ 
+ #include <wtf/DataLog.h>
+@@ -68,7 +72,7 @@
+         }
+         cacheVersion.construct(0);
+         dataLogLnIf(JSCBytecodeCacheVersionInternal::verbose, "Failed to get UUID for JavaScriptCore framework");
+-#elif OS(UNIX) && !PLATFORM(PLAYSTATION) && !OS(HAIKU) && !OS(QNX)
++#elif OS(UNIX) && !PLATFORM(PLAYSTATION) && !OS(HAIKU) && !OS(QNX) && !OS(SRVROS)
+         auto result = ([&] -> std::optional<uint32_t> {
+             Dl_info info { };
+             if (!dladdr(jsFunctionAddr, &info))
+@@ -152,6 +156,13 @@
+         }
+         cacheVersion.construct(0);
+         dataLogLnIf(JSCBytecodeCacheVersionInternal::verbose, "Failed to get UUID for JavaScriptCore framework");
++#elif OS(SRVROS)
++        UNUSED_VARIABLE(jsFunctionAddr);
++#ifndef SRVROS_JSC_BUILD_IDENTIFIER
++#error SrvrOS requires a verified build identifier for bytecode cache versioning
++#endif
++        static constexpr uint32_t precomputedCacheVersion = SuperFastHash::computeHash(SRVROS_JSC_BUILD_IDENTIFIER);
++        cacheVersion.construct(precomputedCacheVersion);
+ #else
+         UNUSED_VARIABLE(jsFunctionAddr);
+         static constexpr uint32_t precomputedCacheVersion = SuperFastHash::computeHash(__TIMESTAMP__);
+--- a/Source/JavaScriptCore/shell/PlatformWPE.cmake
++++ b/Source/JavaScriptCore/shell/PlatformWPE.cmake
+@@ -23,3 +23,10 @@
+     set(testdfg_FRAMEWORKS ${jsc_FRAMEWORKS})
+     set(testwasmdebugger_FRAMEWORKS ${jsc_FRAMEWORKS})
+ endif ()
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC AND SRVROS_WPE_JSC_MATH_ARCHIVE)
++    if (NOT EXISTS "${SRVROS_WPE_JSC_MATH_ARCHIVE}")
++        message(FATAL_ERROR "SrvrOS JSC shell math provider is unavailable")
++    endif ()
++    list(APPEND jsc_LIBRARIES "${SRVROS_WPE_JSC_MATH_ARCHIVE}")
++endif ()
+--- a/Source/WTF/wtf/Int128.cpp
++++ b/Source/WTF/wtf/Int128.cpp
+@@ -127,6 +127,7 @@
+   return remainder;
+ }
+ 
++#if !OS(SRVROS) || _LIBCPP_HAS_LOCALIZATION
+ namespace {
+ 
+ static std::string UInt128ToFormattedString(UInt128Impl v, std::ios_base::fmtflags flags) {
+@@ -196,6 +197,7 @@
+ 
+   return os << rep;
+ }
++#endif // SrvrOS libc++ without localization has no iostream support
+ 
+ namespace {
+ 
+@@ -255,6 +257,7 @@
+                     UInt128Low64(remainder));
+ }
+ 
++#if !OS(SRVROS) || _LIBCPP_HAS_LOCALIZATION
+ std::ostream& operator<<(std::ostream& os, Int128Impl v) {
+   std::ios_base::fmtflags flags = os.flags();
+   std::string rep;
+@@ -299,6 +302,7 @@
+ 
+   return os << rep;
+ }
++#endif
+ 
+ void printInternal(PrintStream& out, UInt128 value)
+ {
+--- a/Source/WTF/wtf/Int128.h
++++ b/Source/WTF/wtf/Int128.h
+@@ -207,7 +207,9 @@
+ };
+ 
+ // allow UInt128Impl to be logged
++#if !OS(SRVROS) || _LIBCPP_HAS_LOCALIZATION
+ WTF_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os, UInt128Impl v);
++#endif
+ 
+ // TODO(strel) add operator>>(std::istream&, UInt128Impl)
+ 
+@@ -406,7 +408,9 @@
+ #endif  // byte order
+ };
+ 
++#if !OS(SRVROS) || _LIBCPP_HAS_LOCALIZATION
+ WTF_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os, Int128Impl v);
++#endif
+ 
+ // TODO(absl-team) add operator>>(std::istream&, Int128Impl)
+ 
+--- a/Source/WTF/wtf/InlineASM.h
++++ b/Source/WTF/wtf/InlineASM.h
+@@ -90,6 +90,7 @@
+     || OS(HURD)                \
+     || OS(NETBSD)              \
+     || OS(QNX)                 \
++    || OS(SRVROS)              \
+     || OS(WINDOWS)
+     // GNU as-compatible syntax.
+ #define LOCAL_LABEL_STRING(name) ".L" #name
+--- a/Source/WTF/wtf/AvailableMemory.cpp
++++ b/Source/WTF/wtf/AvailableMemory.cpp
+@@ -154,6 +154,9 @@
+     if (!sysinfo(&info))
+         return info.totalram * info.mem_unit;
+     return availableMemoryGuess;
++#elif OS(SRVROS)
++    // The SDK does not yet expose a physical-memory query.
++    return availableMemoryGuess;
+ #elif OS(UNIX) || OS(HAIKU)
+     long pages = sysconf(_SC_PHYS_PAGES);
+     long pageSize = sysconf(_SC_PAGE_SIZE);
+--- a/Source/WTF/wtf/PlatformOS.h
++++ b/Source/WTF/wtf/PlatformOS.h
+@@ -126,6 +126,11 @@
+ #define WTF_OS_QNX 1
+ #endif
+ 
++/* OS(SRVROS) - SrvrOS, with an incomplete POSIX compatibility layer. */
++#if defined(__SRVROS__)
++#define WTF_OS_SRVROS 1
++#endif
++
+ /* OS(WINDOWS) - Any version of Windows */
+ #if defined(WIN32) || defined(_WIN32)
+ #define WTF_OS_WINDOWS 1
+@@ -142,6 +147,7 @@
+     || OS(LINUX)            \
+     || OS(NETBSD)           \
+     || OS(OPENBSD)          \
++    || OS(SRVROS)           \
+     || defined(unix)        \
+     || defined(__unix)      \
+     || defined(__unix__)
+--- a/Source/WTF/wtf/PlatformRegisters.h
++++ b/Source/WTF/wtf/PlatformRegisters.h
+@@ -39,6 +39,8 @@
+ typedef ucontext_t mcontext_t;
+ #elif OS(QNX)
+ #include <ucontext.h>
++#elif OS(SRVROS)
++// No signal machine-context support is advertised for SrvrOS.
+ #else
+ #include <sys/ucontext.h>
+ #endif
+--- a/Source/WTF/wtf/PlatformUse.h
++++ b/Source/WTF/wtf/PlatformUse.h
+@@ -91,7 +91,7 @@
+ #define USE_CF 1
+ #endif
+ 
+-#if PLATFORM(COCOA) || (PLATFORM(GTK) || PLATFORM(WPE))
++#if PLATFORM(COCOA) || PLATFORM(GTK) || (PLATFORM(WPE) && !OS(SRVROS))
+ #define USE_FILE_LOCK 1
+ #endif
+ 
+--- a/Source/WTF/wtf/SIMDUTF.cpp
++++ b/Source/WTF/wtf/SIMDUTF.cpp
+@@ -41,6 +41,14 @@
+ #endif
+ #endif
+ 
++#if OS(SRVROS)
++// The target toolchain cannot compile this optional AVX-512 implementation.
++#define SIMDUTF_IMPLEMENTATION_ICELAKE 0
++// The kernel does not yet preserve AVX state; keep only the scalar backend.
++#define SIMDUTF_IMPLEMENTATION_HASWELL 0
++#define SIMDUTF_IMPLEMENTATION_WESTMERE 0
++#endif
++
+ #include "simdutf/simdutf_impl.cpp.h"
+ 
+ #if PLATFORM(PLAYSTATION)
+--- a/Source/WTF/wtf/FileSystem.cpp
++++ b/Source/WTF/wtf/FileSystem.cpp
+@@ -58,7 +58,10 @@
+ 
+ static std::filesystem::path toStdFileSystemPath(StringView path)
+ {
+-#if HAVE(MISSING_U8STRING)
++#if OS(SRVROS)
++    // SrvrOS uses UTF-8 byte paths; libc++ has no localization conversions.
++    return { path.utf8().data() };
++#elif HAVE(MISSING_U8STRING)
+ ALLOW_DEPRECATED_DECLARATIONS_BEGIN
+     return std::filesystem::u8path(path.utf8().data());
+ ALLOW_DEPRECATED_DECLARATIONS_END
+@@ -69,7 +72,9 @@
+ 
+ static String fromStdFileSystemPath(const std::filesystem::path& path)
+ {
+-#if HAVE(MISSING_U8STRING)
++#if OS(SRVROS)
++    return String::fromUTF8(unsafeSpan(path.native().c_str()));
++#elif HAVE(MISSING_U8STRING)
+     // FIXME: This uses u8string so how can it be correct inside HAVE(MISSING_U8STRING)?
+     return String::fromUTF8(unsafeSpan(path.u8string().c_str()));
+ #else
+--- a/Source/WTF/wtf/PlatformWPE.cmake
++++ b/Source/WTF/wtf/PlatformWPE.cmake
+@@ -20,9 +20,6 @@
+     glib/TimeZoneGLib.cpp
+     glib/URLGLib.cpp
+ 
+-    linux/CurrentProcessMemoryStatus.cpp
+-    linux/HighPriorityThreads.cpp
+-
+     posix/CPUTimePOSIX.cpp
+     posix/FileHandlePOSIX.cpp
+     posix/FileSystemPOSIX.cpp
+@@ -37,7 +34,14 @@
+     unix/UniStdExtrasUnix.cpp
+ )
+ 
+-if (ANDROID)
++if (NOT WTF_OS_SRVROS)
++    list(APPEND WTF_SOURCES
++        linux/CurrentProcessMemoryStatus.cpp
++        linux/HighPriorityThreads.cpp
++    )
++endif ()
++
++if (ANDROID OR WTF_OS_SRVROS)
+     list(APPEND WTF_SOURCES
+         generic/MemoryFootprintGeneric.cpp
+         generic/MemoryPressureHandlerGeneric.cpp
+--- a/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp
++++ b/Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp
+@@ -28,13 +28,31 @@
+ #include <wtf/AvailableMemory.h>
+ #include <wtf/MemoryFootprint.h>
+ #include <wtf/Platform.h>
++#if OS(SRVROS)
++#include <unistd.h>
++extern "C" {
++#include <srvros/sys.h>
++}
++#endif
+ 
+ namespace WTF {
+ 
+ size_t memoryFootprint()
+ {
++#if OS(SRVROS)
++    srv_process_info info { };
++    info.abi_version = SRV_ABI_VERSION;
++    info.struct_size = sizeof(info);
++    auto pid = getpid();
++    auto result = srv_proc_list(SRV_PROC_LIST_BY_PID | static_cast<uint64_t>(pid), &info);
++    RELEASE_ASSERT(result > 0 && info.pid == static_cast<uint64_t>(pid));
++    RELEASE_ASSERT(info.abi_version == SRV_ABI_VERSION && info.struct_size >= sizeof(info));
++    // Current private mapped user pages; not kernel pages or shared surfaces.
++    return static_cast<size_t>(info.user_mapped_bytes);
++#else
+     auto memoryUse = memoryStatus();
+     return memoryUse.memoryFootprint;
++#endif
+ }
+ 
+ } // namespace WTF
+--- a/Source/WTF/wtf/posix/FileHandlePOSIX.cpp
++++ b/Source/WTF/wtf/posix/FileHandlePOSIX.cpp
+@@ -29,7 +29,9 @@
+ #include "config.h"
+ #include <wtf/FileHandle.h>
+ 
++#if USE(FILE_LOCK)
+ #include <sys/file.h>
++#endif
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <wtf/CheckedArithmetic.h>
+@@ -179,7 +181,13 @@
+ #endif
+     }
+ 
+-    auto fileData = MmapSpan<uint8_t>::mmap(nullptr, size, pageProtection, MAP_FILE | (mapMode == MappedFileMode::Shared ? MAP_SHARED : MAP_PRIVATE), platformHandle());
++#if OS(SRVROS)
++    // File-backed mappings are selected by the descriptor; shared may fail.
++    int mappingFlags = (mapMode == MappedFileMode::Shared ? MAP_SHARED : MAP_PRIVATE);
++#else
++    int mappingFlags = MAP_FILE | (mapMode == MappedFileMode::Shared ? MAP_SHARED : MAP_PRIVATE);
++#endif
++    auto fileData = MmapSpan<uint8_t>::mmap(nullptr, size, pageProtection, mappingFlags, platformHandle());
+     if (!fileData)
+         return { };
+ 
+--- a/Source/WTF/wtf/threads/Signals.cpp
++++ b/Source/WTF/wtf/threads/Signals.cpp
+@@ -405,11 +405,21 @@
+ inline std::tuple<int, std::optional<int>> toSystemSignal(Signal signal)
+ {
+     switch (signal) {
+-    case Signal::AccessFault: return std::make_tuple(SIGSEGV, SIGBUS);
++    case Signal::AccessFault:
++#if defined(SIGBUS)
++        return std::make_tuple(SIGSEGV, SIGBUS);
++#else
++        return std::make_tuple(SIGSEGV, std::nullopt);
++#endif
+     case Signal::IllegalInstruction: return std::make_tuple(SIGILL, std::nullopt);
+     case Signal::Usr: return std::make_tuple(SIGUSR2, std::nullopt);
+     case Signal::FloatingPoint: return std::make_tuple(SIGFPE, std::nullopt);
+-    case Signal::Breakpoint: return std::make_tuple(SIGTRAP, std::nullopt);
++    case Signal::Breakpoint:
++#if defined(SIGTRAP)
++        return std::make_tuple(SIGTRAP, std::nullopt);
++#else
++        RELEASE_ASSERT_WITH_MESSAGE(false, "Breakpoint signal is unavailable on this platform");
++#endif
+ #if !OS(DARWIN)
+     case Signal::Abort: return std::make_tuple(SIGABRT, std::nullopt);
+ #endif
+@@ -422,9 +432,13 @@
+ {
+     switch (signal) {
+     case SIGSEGV: return Signal::AccessFault;
++#if defined(SIGBUS)
+     case SIGBUS: return Signal::AccessFault;
++#endif
+     case SIGFPE: return Signal::FloatingPoint;
++#if defined(SIGTRAP)
+     case SIGTRAP: return Signal::Breakpoint;
++#endif
+     case SIGILL: return Signal::IllegalInstruction;
+     case SIGUSR2: return Signal::Usr;
+ #if !OS(DARWIN)
+@@ -437,7 +451,11 @@
+ inline size_t NODELETE offsetForSystemSignal(int sig)
+ {
+     Signal signal = fromSystemSignal(sig);
++#if defined(SIGBUS)
+     return static_cast<size_t>(signal) + (sig == SIGBUS);
++#else
++    return static_cast<size_t>(signal);
++#endif
+ }
+ 
+ void activateSignalHandlersFor(Signal signal)
+@@ -520,7 +538,7 @@
+         return;
+     }
+ 
+-    unsigned oldActionIndex = static_cast<size_t>(signal) + (sig == SIGBUS);
++    unsigned oldActionIndex = offsetForSystemSignal(sig);
+     struct sigaction& oldAction = handlers.oldActions[oldActionIndex];
+     if (signal == Signal::Usr) {
+         if (oldAction.sa_sigaction)
+--- a/Source/WebCore/PlatformWPE.cmake
++++ b/Source/WebCore/PlatformWPE.cmake
+@@ -5,6 +5,23 @@
+ include(platform/Skia.cmake)
+ include(platform/Soup.cmake)
+ include(platform/TextureMapper.cmake)
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC AND SRVROS_WEBCORE_LROUNDF_ARCHIVE)
++    if (NOT EXISTS "${SRVROS_WEBCORE_LROUNDF_HEADER}" OR NOT EXISTS "${SRVROS_WEBCORE_LROUNDF_ARCHIVE}")
++        message(FATAL_ERROR "SrvrOS WebCore lroundf provider inputs are incomplete")
++    endif ()
++    list(APPEND WebCore_COMPILE_OPTIONS
++        "SHELL:-include \"${SRVROS_WEBCORE_LROUNDF_HEADER}\""
++    )
++    list(APPEND WebCore_LIBRARIES "${SRVROS_WEBCORE_LROUNDF_ARCHIVE}")
++endif ()
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC AND SRVROS_WEBCORE_FLOATMATH_ARCHIVE)
++    if (NOT EXISTS "${SRVROS_WEBCORE_FLOATMATH_ARCHIVE}")
++        message(FATAL_ERROR "SrvrOS WebCore float math provider is unavailable")
++    endif ()
++    list(APPEND WebCore_LIBRARIES "${SRVROS_WEBCORE_FLOATMATH_ARCHIVE}")
++endif ()
+ 
+ if (USE_EXTERNAL_HOLEPUNCH)
+     include(platform/HolePunch.cmake)
+--- a/Source/WebCore/platform/ScrollAnimator.cpp
++++ b/Source/WebCore/platform/ScrollAnimator.cpp
+@@ -44,6 +44,10 @@
+ #include <algorithm>
+ #include <wtf/TZoneMallocInlines.h>
+ 
++#if OS(SRVROS)
++extern "C" float copysignf(float, float) noexcept;
++#endif
++
+ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(ScrollAnimator);
+--- a/Source/WebCore/platform/graphics/ShareableBitmap.cpp
++++ b/Source/WebCore/platform/graphics/ShareableBitmap.cpp
+@@ -156,6 +156,12 @@
+     if (!sharedMemory)
+         return std::nullopt;
+ 
++#if OS(SRVROS)
++    auto sizeInBytes = handle->m_configuration.sizeInBytes();
++    if (sizeInBytes.hasOverflowed() || sharedMemory->size() < sizeInBytes)
++        return std::nullopt;
++#endif
++
+     return adoptRef(*new ShareableBitmap(handle->m_configuration, sharedMemory.releaseNonNull()));
+ }
+ 
+--- a/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
++++ b/Source/WebCore/platform/unix/SharedMemoryUnix.cpp
+@@ -45,6 +45,12 @@
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/WTFString.h>
+ 
++#if OS(SRVROS)
++extern "C" {
++#include <srvros/sys.h>
++}
++#endif
++
+ #if HAVE(LINUX_MEMFD_H)
+ #include <linux/memfd.h>
+ #include <sys/syscall.h>
+@@ -76,6 +82,7 @@
+     return PROT_READ | PROT_WRITE;
+ }
+ 
++#if !OS(SRVROS)
+ static UnixFileDescriptor createSharedMemory()
+ {
+     int fileDescriptor = -1;
+@@ -118,9 +125,18 @@
+ 
+     return UnixFileDescriptor { fileDescriptor, UnixFileDescriptor::Adopt };
+ }
++#endif
+ 
+ RefPtr<SharedMemory> SharedMemory::allocate(size_t size)
+ {
++#if OS(SRVROS)
++    auto descriptor = srv_shm_create(size);
++    if (descriptor < 0) {
++        WTFLogAlways("Failed to create shared memory: %s", safeStrerror(static_cast<int>(-descriptor)).data());
++        return nullptr;
++    }
++    UnixFileDescriptor fileDescriptor { static_cast<int>(descriptor), UnixFileDescriptor::Adopt };
++#else
+     auto fileDescriptor = createSharedMemory();
+     if (!fileDescriptor) {
+         WTFLogAlways("Failed to create shared memory: %s", safeStrerror(errno).data());
+@@ -131,6 +147,7 @@
+         if (errno != EINTR)
+             return nullptr;
+     }
++#endif
+ 
+     void* data = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fileDescriptor.value(), 0);
+     if (data == MAP_FAILED)
+@@ -148,6 +165,14 @@
+     // Copy-on-write is not supported on this platform.
+     // FIXME: https://bugs.webkit.org/show_bug.cgi?id=305633
+     ASSERT_UNUSED(copyOnWrite, copyOnWrite == CopyOnWrite::No);
++#if OS(SRVROS)
++    if (copyOnWrite != CopyOnWrite::No)
++        return nullptr;
++
++    struct stat status;
++    if (fstat(handle.m_handle.value(), &status) < 0 || status.st_size <= 0 || static_cast<size_t>(status.st_size) != handle.size())
++        return nullptr;
++#endif
+ 
+     void* data = mmap(0, handle.size(), accessModeMMap(protection), MAP_SHARED, handle.m_handle.value(), 0);
+     if (data == MAP_FAILED)
+@@ -180,14 +205,26 @@
+     munmap(m_data, m_size);
+ }
+ 
+-auto SharedMemory::createHandle(Protection) -> std::optional<Handle>
+-{
++auto SharedMemory::createHandle(Protection protection) -> std::optional<Handle>
++{
++#if OS(SRVROS)
++    if (protection == Protection::ReadOnly) {
++        auto descriptor = srv_shm_export_readonly(m_fileDescriptor.value());
++        if (descriptor < 0)
++            return std::nullopt;
++        return { Handle(UnixFileDescriptor { static_cast<int>(descriptor), UnixFileDescriptor::Adopt }, m_size) };
++    }
++#else
+     // FIXME: Handle the case where the passed Protection is ReadOnly.
+     // See https://bugs.webkit.org/show_bug.cgi?id=131542.
+-
+-    UnixFileDescriptor duplicate { m_fileDescriptor.value(), UnixFileDescriptor::Duplicate };
++    UNUSED_PARAM(protection);
++#endif
++
++    auto duplicate = m_fileDescriptor.duplicate();
+     if (!duplicate) {
++#if !OS(SRVROS)
+         ASSERT_NOT_REACHED();
++#endif
+         return std::nullopt;
+     }
+     return { Handle(WTF::move(duplicate), m_size) };
+--- a/Source/WebKit/PlatformWPE.cmake
++++ b/Source/WebKit/PlatformWPE.cmake
+@@ -16,6 +16,18 @@
+ set(WebProcess_OUTPUT_NAME WPEWebProcess)
+ set(NetworkProcess_OUTPUT_NAME WPENetworkProcess)
+ set(GPUProcess_OUTPUT_NAME WPEGPUProcess)
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC)
++    foreach (_provider IN ITEMS SRVROS_WPE_JSC_MATH_ARCHIVE
++            SRVROS_WPE_FOUNDATION_MATH_ARCHIVE SRVROS_WPE_NOTHROW_OBJECT)
++        if (${_provider})
++            if (NOT EXISTS "${${_provider}}")
++                message(FATAL_ERROR "${_provider} does not identify an existing target input")
++            endif ()
++            list(APPEND WebKit_LIBRARIES "${${_provider}}")
++        endif ()
++    endforeach ()
++endif ()
+ 
+ file(MAKE_DIRECTORY ${DERIVED_SOURCES_WPE_API_DIR})
+ file(MAKE_DIRECTORY ${FORWARDING_HEADERS_WPE_DIR})
+@@ -55,7 +67,7 @@
+ add_definitions(-DDATADIR="${CMAKE_INSTALL_FULL_DATADIR}")
+ add_definitions(-DLOCALEDIR="${CMAKE_INSTALL_FULL_LOCALEDIR}")
+ 
+-if (NOT DEVELOPER_MODE AND NOT CMAKE_SYSTEM_NAME MATCHES "Darwin")
++if (NOT DEVELOPER_MODE AND NOT CMAKE_SYSTEM_NAME MATCHES "Darwin" AND NOT (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC))
+     WEBKIT_ADD_TARGET_PROPERTIES(WebKit LINK_FLAGS "-Wl,--version-script,${CMAKE_CURRENT_SOURCE_DIR}/webkitglib-symbols.map")
+     set_property(TARGET WebKit APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/webkitglib-symbols.map")
+ endif ()
+@@ -599,15 +611,17 @@
+ 
+ install(FILES "${CMAKE_BINARY_DIR}/share/inspector.gresource" DESTINATION "${CMAKE_INSTALL_FULL_DATADIR}/wpe-webkit-${WPE_API_VERSION}")
+ 
+-add_library(WPEInjectedBundle MODULE "${WEBKIT_DIR}/WebProcess/InjectedBundle/API/glib/WebKitInjectedBundleMain.cpp")
+-WEBKIT_ADD_PREFIX_HEADER(WPEInjectedBundle WebKitPrefix.h PREFIX_LANGUAGES CXX)
+-target_link_libraries(WPEInjectedBundle WebKit)
+-
+-target_include_directories(WPEInjectedBundle PRIVATE $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
+-
+-target_include_directories(WPEInjectedBundle SYSTEM PRIVATE
+-    ${WebKit_SYSTEM_INCLUDE_DIRECTORIES}
+-)
++if (NOT (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC))
++    add_library(WPEInjectedBundle MODULE "${WEBKIT_DIR}/WebProcess/InjectedBundle/API/glib/WebKitInjectedBundleMain.cpp")
++    WEBKIT_ADD_PREFIX_HEADER(WPEInjectedBundle WebKitPrefix.h PREFIX_LANGUAGES CXX)
++    target_link_libraries(WPEInjectedBundle WebKit)
++
++    target_include_directories(WPEInjectedBundle PRIVATE $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
++
++    target_include_directories(WPEInjectedBundle SYSTEM PRIVATE
++        ${WebKit_SYSTEM_INCLUDE_DIRECTORIES}
++    )
++endif ()
+ 
+ if (ENABLE_WPE_QT_API)
+     list(APPEND WPE_QT_API_INSTALLED_HEADERS
+@@ -671,9 +685,11 @@
+         ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/qt6/qml/org/wpewebkit/qtwpe)
+ endif ()
+ 
+-install(TARGETS WPEInjectedBundle
+-        DESTINATION "${LIB_INSTALL_DIR}/wpe-webkit-${WPE_API_VERSION}/injected-bundle"
+-)
++if (TARGET WPEInjectedBundle)
++    install(TARGETS WPEInjectedBundle
++            DESTINATION "${LIB_INSTALL_DIR}/wpe-webkit-${WPE_API_VERSION}/injected-bundle"
++    )
++endif ()
+ 
+ if (ENABLE_2022_GLIB_API)
+     install(FILES "${CMAKE_BINARY_DIR}/wpe-webkit-${WPE_API_VERSION}.pc"
+--- a/Source/WebKit/CMakeLists.txt
++++ b/Source/WebKit/CMakeLists.txt
+@@ -881,6 +881,12 @@
+ WEBKIT_INCLUDE_CONFIG_FILES_IF_EXISTS()
+ WEBKIT_ADD_TARGET_UNSAFE_BUFFER_WARNINGS(WebKit)
+ 
++if (PORT STREQUAL "WPE" AND WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC AND SRVROS_WEBCORE_LROUNDF_ARCHIVE)
++    target_compile_options(WebKit PUBLIC
++        "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${SRVROS_WEBCORE_LROUNDF_HEADER}\">>"
++    )
++endif ()
++
+ # The full WebKit_Internal C++ module pulls in WebPageProxy.h and friends, which
+ # quote-include across the entire WebKit/WebCore/JSC private header set. Mirror
+ # the C++ target's include directories to swiftc's Clang importer so those
+@@ -1435,6 +1441,19 @@
+     PREFIX WebKitUIProcessPrefix.h
+     PREFIX_LANGUAGES CXX OBJCXX
+     DIRS UIProcess)
++if (TARGET WebKitUIProcess AND WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC)
++    add_custom_target(WebKitUIProcessSerializers
++        DEPENDS "${WebKit_DERIVED_SOURCES_DIR}/GeneratedSerializers.h"
++    )
++    add_dependencies(WebKitUIProcess WebKitUIProcessSerializers)
++
++    if (PORT STREQUAL "WPE")
++        add_custom_target(WebKitUIProcessWPEAPIHeaders
++            DEPENDS ${WPE_API_INSTALLED_HEADERS}
++        )
++        add_dependencies(WebKitUIProcess WebKitUIProcessWPEAPIHeaders)
++    endif ()
++endif ()
+ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebKit WebKitWebProcess
+     PREFIX WebKitWebProcessPrefix.h
+     PREFIX_LANGUAGES CXX OBJCXX
+@@ -1453,6 +1472,19 @@
+     DIRS DerivedSources)
+ 
+ WEBKIT_FRAMEWORK(WebKit)
++# Static SrvrOS helpers link WebKit's framework aliases, whose interfaces carry
++# split subtargets but not the base OBJECT library's own objects. Include only
++# those direct objects here; the aliases already propagate the split groups.
++if (PORT STREQUAL "WPE" AND WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC)
++    foreach (_framework IN LISTS WebKit_FRAMEWORKS)
++        if (TARGET ${_framework} AND ${_framework}_LIBRARY_TYPE STREQUAL "OBJECT")
++            target_link_libraries(WebKit INTERFACE "$<FILTER:$<TARGET_OBJECTS:${_framework}>,EXCLUDE,\\.(g|p)ch$>")
++            if (TARGET ${_framework}_c)
++                target_link_libraries(WebKit INTERFACE "$<FILTER:$<TARGET_OBJECTS:${_framework}_c>,EXCLUDE,\\.(g|p)ch$>")
++            endif ()
++        endif ()
++    endforeach ()
++endif ()
+ if (USE_APPLE_INTERNAL_SDK)
+     WEBKIT_TARGET_USE_PGO(WebKit PROFILE WebKit)
+ endif ()
+--- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
++++ b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
+@@ -55,6 +55,9 @@
+ #if USE(SYSPROF_CAPTURE)
+ #include <wtf/text/StringToIntegerConversion.h>
+ #include <wtf/text/StringView.h>
++#endif
++
++#if OS(SRVROS) || USE(SYSPROF_CAPTURE)
+ #include <wtf/unix/UnixFileDescriptor.h>
+ #endif
+ 
+@@ -232,6 +235,20 @@
+     //
+     // Please keep this comment in sync with the duplicate comment in XDGDBusProxy::launch.
+     GRefPtr<GSubprocessLauncher> launcher = adoptGRef(g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_INHERIT_FDS));
++#if OS(SRVROS)
++    // The target has no usable /dev/null for GSubprocess's default stdin.
++    // Supply a close-on-exec pipe whose writer is closed before spawn.
++    int stdinPipe[2];
++    if (pipe2(stdinPipe, O_CLOEXEC) < 0)
++        g_error("Unable to prepare child stdin pipe: %s", g_strerror(errno));
++    UnixFileDescriptor stdinReader { stdinPipe[0], UnixFileDescriptor::Adopt };
++    UnixFileDescriptor stdinWriter { stdinPipe[1], UnixFileDescriptor::Adopt };
++    if (stdinReader.value() <= STDERR_FILENO || stdinWriter.value() <= STDERR_FILENO)
++        g_error("Unable to prepare child stdin pipe: standard descriptor unavailable");
++    if (closeWithRetry(stdinWriter.release()) < 0)
++        g_error("Unable to close child stdin writer: %s", g_strerror(errno));
++    g_subprocess_launcher_take_stdin_fd(launcher.get(), stdinReader.release());
++#endif
+     int webkitClientSocketValue = webkitSocketPair.client.release();
+     g_subprocess_launcher_take_fd(launcher.get(), webkitClientSocketValue, webkitClientSocketValue);
+ 
+--- a/Source/WebKit/UIProcess/skia/BackingStoreSkia.cpp
++++ b/Source/WebKit/UIProcess/skia/BackingStoreSkia.cpp
+@@ -66,7 +66,11 @@
+     if (!updateInfo.bitmapHandle)
+         return;
+ 
++#if OS(SRVROS)
++    auto bitmap = WebCore::ShareableBitmap::create(WTF::move(*updateInfo.bitmapHandle), WebCore::SharedMemory::Protection::ReadOnly);
++#else
+     auto bitmap = WebCore::ShareableBitmap::create(WTF::move(*updateInfo.bitmapHandle));
++#endif
+     if (!bitmap)
+         return;
+ 
+--- a/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.cpp
++++ b/Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.cpp
+@@ -214,6 +214,7 @@
+     auto width = wpe_buffer_get_width(buffer.get());
+     auto height = wpe_buffer_get_height(buffer.get());
+ 
++#if OS(ANDROID) || USE(LIBDRM)
+     if (WPE_IS_BUFFER_DMA_BUF(buffer.get())) {
+         auto* dmaBuffer = WPE_BUFFER_DMA_BUF(buffer.get());
+         SkAlphaType alphaType = kPremul_SkAlphaType;
+@@ -221,6 +222,7 @@
+             alphaType = kOpaque_SkAlphaType;
+         return SkImageInfo::Make(width, height, kBGRA_8888_SkColorType, alphaType, SkColorSpace::MakeSRGB());
+     }
++#endif
+ 
+     if (WPE_IS_BUFFER_SHM(buffer.get())) {
+         SkAlphaType alphaType = kPremul_SkAlphaType;
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -641,7 +641,11 @@
+     if (!bitmap)
+         return;
+ 
++#if OS(SRVROS)
++    if (auto handle = bitmap->createReadOnlyHandle())
++#else
+     if (auto handle = bitmap->createHandle())
++#endif
+         updateInfo.bitmapHandle = WTF::move(*handle);
+     else
+         return;
+--- a/Source/bmalloc/bmalloc/bmalloc.h
++++ b/Source/bmalloc/bmalloc/bmalloc.h
+@@ -28,6 +28,7 @@
+ #ifdef __cplusplus
+ 
+ #include "BPlatform.h"
++#include <stdlib.h>
+ 
+ BALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
+--- a/Source/cmake/OptionsWPE.cmake
++++ b/Source/cmake/OptionsWPE.cmake
+@@ -2,6 +2,12 @@
+ include(VersioningUtils)
+ 
+ SET_PROJECT_VERSION(2 54 2)
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC)
++    set(WebKit_LIBRARY_TYPE STATIC)
++    # The SrvrOS C runtime owns dlfcn declarations. It has no separate libdl.
++    set(CMAKE_DL_LIBS "")
++endif ()
+ 
+ set(USER_AGENT_BRANDING "" CACHE STRING "Branding to add to user agent string")
+ 
+@@ -24,6 +30,26 @@
+ find_package(Threads REQUIRED)
+ find_package(WebP REQUIRED COMPONENTS demux)
+ find_package(ZLIB REQUIRED)
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC)
++    # Add the static closure from the target packages' pkg-config metadata
++    # where the upstream Find modules expose only each primary archive.
++    function(srvros_wpe_static_dependencies target)
++        foreach (name IN LISTS ARGN)
++            set(archive "${SRVROS_WPE_PACKAGE_ROOT}/usr/local/lib/lib${name}.a")
++            if (NOT EXISTS "${archive}")
++                message(FATAL_ERROR "Missing target static dependency for ${target}: ${archive}")
++            endif ()
++            set_property(TARGET "${target}" APPEND PROPERTY INTERFACE_LINK_LIBRARIES "${archive}")
++        endforeach ()
++    endfunction()
++
++    srvros_wpe_static_dependencies(GLib::GLib intl iconv pcre2-8)
++    srvros_wpe_static_dependencies(GLib::Object ffi)
++    srvros_wpe_static_dependencies(Soup3::Soup3 nghttp2 psl)
++    srvros_wpe_static_dependencies(LibXml2::LibXml2 iconv)
++    srvros_wpe_static_dependencies(WebP::libwebp sharpyuv)
++endif ()
+ 
+ if (NOT TARGET SQLite3::SQLite3) # CMake < 4.3
+     add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+--- a/Source/cmake/OptionsCommon.cmake
++++ b/Source/cmake/OptionsCommon.cmake
+@@ -361,7 +361,11 @@
+     endif ()
+ 
+     # Check which filesystem implementation is available if any
+-    if (STD_FILESYSTEM_IS_AVAILABLE)
++    if (CMAKE_SYSTEM_NAME STREQUAL "SrvrOS")
++        # An existing header does not imply a usable linked implementation.
++        SET_AND_EXPOSE_TO_BUILD(HAVE_STD_FILESYSTEM ${STD_FILESYSTEM_IS_AVAILABLE})
++        SET_AND_EXPOSE_TO_BUILD(HAVE_STD_EXPERIMENTAL_FILESYSTEM ${STD_EXPERIMENTAL_FILESYSTEM_IS_AVAILABLE})
++    elseif (STD_FILESYSTEM_IS_AVAILABLE)
+         SET_AND_EXPOSE_TO_BUILD(HAVE_STD_FILESYSTEM TRUE)
+     elseif (STD_EXPERIMENTAL_FILESYSTEM_IS_AVAILABLE)
+         SET_AND_EXPOSE_TO_BUILD(HAVE_STD_EXPERIMENTAL_FILESYSTEM TRUE)
+--- a/Source/cmake/WebKitCommon.cmake
++++ b/Source/cmake/WebKitCommon.cmake
+@@ -197,7 +197,10 @@
+     # -----------------------------------------------------------------------------
+     # Determine the operating system
+     # -----------------------------------------------------------------------------
+-    if (UNIX)
++    if (CMAKE_SYSTEM_NAME STREQUAL "SrvrOS")
++        set(WTF_OS_SRVROS 1)
++        set(WTF_OS_UNIX 1)
++    elseif (UNIX)
+         if (APPLE)
+             set(WTF_OS_MACOS 1)
+         elseif (CMAKE_SYSTEM_NAME MATCHES "Linux")
+--- a/Source/ThirdParty/skia/CMakeLists.txt
++++ b/Source/ThirdParty/skia/CMakeLists.txt
+@@ -238,6 +238,7 @@
+     src/core/SkStream.cpp
+     src/core/SkStrike.cpp
+     src/core/SkStrikeCache.cpp
++    src/core/SkStrikeRef.cpp
+     src/core/SkStrikeSpec.cpp
+     src/core/SkString.cpp
+     src/core/SkStringUtils.cpp
+@@ -1179,3 +1180,7 @@
+ endif ()
+ 
+ add_library(Skia::Skia ALIAS Skia)
++
++if (WTF_OS_SRVROS AND SRVROS_WPE_STATIC_DIAGNOSTIC AND SRVROS_WPE_SKIA_OVERLAY)
++    include("${SRVROS_WPE_SKIA_OVERLAY}")
++endif ()
+--- a/Source/ThirdParty/skia/src/core/SkMesh.cpp
++++ b/Source/ThirdParty/skia/src/core/SkMesh.cpp
+@@ -165,7 +165,13 @@
+         return false;
+     }
+     for (size_t i = 0; i < name.size(); ++i) {
++#if defined(__SRVROS__)
++        const unsigned char c = static_cast<unsigned char>(name[i]);
++        if (c != '_' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
++            !(c >= '0' && c <= '9')) {
++#else
+         if (name[i] != '_' && !std::isalnum(name[i], std::locale::classic())) {
++#endif
+             return false;
+         }
+     }
+--- a/Source/ThirdParty/skia/src/sksl/SkSLString.cpp
++++ b/Source/ThirdParty/skia/src/sksl/SkSLString.cpp
+@@ -10,6 +10,10 @@
+ #include "src/sksl/SkSLString.h"
+ 
+ #include <cerrno>
++#if defined(__SRVROS__)
++#include <charconv>
++#include <limits>
++#endif
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -21,6 +25,24 @@
+ 
+ template <typename RoundtripType, int kFullPrecision>
+ static std::string to_string_impl(RoundtripType value) {
++#if defined(__SRVROS__)
++    char buffer[128];
++    auto format = [&](int precision) {
++        auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
++                                    std::chars_format::general, precision);
++        SkASSERT(result.ec == std::errc{});
++        return std::string(buffer, result.ptr);
++    };
++    std::string text = format(7);
++    if (std::isfinite(value)) {
++        double roundtripped = 0;
++        auto result = std::from_chars(text.data(), text.data() + text.size(), roundtripped);
++        if (result.ec != std::errc{} || result.ptr != text.data() + text.size() ||
++            value != static_cast<RoundtripType>(roundtripped)) {
++            text = format(kFullPrecision);
++        }
++    }
++#else
+     std::stringstream buffer;
+     buffer.imbue(std::locale::classic());
+     buffer.precision(7);
+@@ -39,9 +61,15 @@
+                   "%.17g -> %s -> %.17g", value, text.c_str(), roundtripped);
+     }
+ 
++#endif
+     // We need to emit a decimal point to distinguish floats from ints.
+     if (!skstd::contains(text, '.') && !skstd::contains(text, 'e')) {
++#if defined(__SRVROS__)
++        text.push_back('.');
++        text.push_back('0');
++#else
+         text += ".0";
++#endif
+     }
+ 
+     return text;
+@@ -56,11 +84,35 @@
+ }
+ 
+ bool SkSL::stod(std::string_view s, SKSL_FLOAT* value) {
++#if defined(__SRVROS__)
++    // The sole caller supplies a complete unsigned FLOAT_LITERAL token.
++    if (s.empty()) {
++        return false;
++    }
++    float parsed = 0;
++    auto result = std::from_chars(s.data(), s.data() + s.size(), parsed,
++                                  std::chars_format::general);
++    if (result.ec == std::errc::result_out_of_range) {
++        // Preserve a useful range-failure candidate without accepting it.
++        // The parser does not use this value on failure.
++        *value = 0;
++        return false;
++    }
++    if (result.ec != std::errc{} || result.ptr != s.data() + s.size() ||
++        !std::isfinite(parsed)) {
++        return false;
++    }
++    *value = parsed;
++    // Match the native classic-stream policy for nonzero subnormals: assign
++    // the rounded result but reject the token as a range error.
++    return parsed == 0 || std::fabs(parsed) >= std::numeric_limits<float>::min();
++#else
+     std::string str(s.data(), s.size());
+     std::stringstream buffer(str);
+     buffer.imbue(std::locale::classic());
+     buffer >> *value;
+     return !buffer.fail() && std::isfinite(*value);
++#endif
+ }
+ 
+ bool SkSL::stoi(std::string_view s, SKSL_INT* value) {
+--- a/Source/ThirdParty/skia/src/sksl/tracing/SkSLDebugTracePriv.cpp
++++ b/Source/ThirdParty/skia/src/sksl/tracing/SkSLDebugTracePriv.cpp
+@@ -84,11 +84,23 @@
+ 
+ void DebugTracePriv::setSource(const std::string& source) {
+     fSource.clear();
++#if defined(__SRVROS__)
++    size_t start = 0;
++    for (;;) {
++        size_t end = source.find('\n', start);
++        fSource.push_back(source.substr(start, end == std::string::npos ? end : end - start));
++        if (end == std::string::npos) {
++            break;
++        }
++        start = end + 1;
++    }
++#else
+     std::stringstream stream{source};
+     while (stream.good()) {
+         fSource.push_back({});
+         std::getline(stream, fSource.back(), '\n');
+     }
++#endif
+ }
+ 
+ void DebugTracePriv::dump(SkWStream* o) const {
+--- a/Source/ThirdParty/skia/src/utils/SkShaderUtils.cpp
++++ b/Source/ThirdParty/skia/src/utils/SkShaderUtils.cpp
+@@ -256,22 +256,44 @@
+ }
+ 
+ std::string SpirvAsHexStream(SkSpan<const uint32_t> spirv) {
++#if defined(__SRVROS__)
++    std::string result = "Paste the following SPIR-V binary in https://www.khronos.org/spir/visualizer/\n"
++                         "      or pass to `spirv-dis` (optionally with `--comment --nested-indent`)\n";
++#else
+     std::ostringstream result;
+     result << "Paste the following SPIR-V binary in https://www.khronos.org/spir/visualizer/\n";
+     result << "      or pass to `spirv-dis` (optionally with `--comment --nested-indent`)\n";
++#endif
+ 
+     constexpr size_t kIndicesPerRow = 10;
+     size_t rowOffset = 0;
+     for (size_t index = 0; index < spirv.size(); ++index, ++rowOffset) {
+         if (rowOffset == kIndicesPerRow) {
++#if defined(__SRVROS__)
++            result += '\n';
++#else
+             result << "\n";
++#endif
+             rowOffset = 0;
+         }
++#if defined(__SRVROS__)
++        static constexpr char kHex[] = "0123456789ABCDEF";
++        result += "0x";
++        for (int shift = 28; shift >= 0; shift -= 4) {
++            result += kHex[(spirv[index] >> shift) & 0xf];
++        }
++        result += ',';
++#else
+         result << "0x" << std::uppercase << std::setfill('0') << std::setw(8) << std::hex
+                << spirv[index] << ",";
+-    }
+-
++#endif
++    }
++
++#if defined(__SRVROS__)
++    return result;
++#else
+     return result.str();
++#endif
+ }
+ 
+ std::string BuildShaderErrorMessage(const char* shader, const char* errors) {
+--- a/Source/ThirdParty/xdgmime/src/xdgmimecache.h
++++ b/Source/ThirdParty/xdgmime/src/xdgmimecache.h
+@@ -32,6 +32,7 @@
+ typedef struct _XdgMimeCache XdgMimeCache;
+ 
+ #ifdef XDG_PREFIX
++#define _caches                                       XDG_RESERVED_ENTRY(caches)
+ #define _xdg_mime_cache_new_from_file                 XDG_RESERVED_ENTRY(cache_new_from_file)
+ #define _xdg_mime_cache_ref                           XDG_RESERVED_ENTRY(cache_ref)
+ #define _xdg_mime_cache_unref                         XDG_RESERVED_ENTRY(cache_unref)
+--- a/Source/ThirdParty/xdgmime/src/xdgmimeint.h
++++ b/Source/ThirdParty/xdgmime/src/xdgmimeint.h
+@@ -46,6 +46,7 @@
+ typedef unsigned int   xdg_uint32_t;
+ 
+ #ifdef XDG_PREFIX
++#define _xdg_binary_or_text_fallback XDG_RESERVED_ENTRY(binary_or_text_fallback)
+ #define _xdg_utf8_skip       XDG_RESERVED_ENTRY(utf8_skip)
+ #define _xdg_utf8_to_ucs4    XDG_RESERVED_ENTRY(utf8_to_ucs4)
+ #define _xdg_ucs4_to_lower   XDG_RESERVED_ENTRY(ucs4_to_lower)
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -9,7 +9,8 @@
+ cmake_minimum_required(VERSION 3.20)
+ set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/Source/cmake")
+ 
+-if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
++if (CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin"
++    AND NOT (PORT STREQUAL "WPE" AND SRVROS_WPE_CROSS_COMPILE))
+     # Resolve the SDK and pin tools before the call to project().
+     include(WebKitXcodeSDK)
+ endif ()

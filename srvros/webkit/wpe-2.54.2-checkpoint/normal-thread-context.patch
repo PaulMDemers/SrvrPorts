@@ -1,0 +1,230 @@
+--- a/Source/WTF/wtf/PlatformRegisters.h
++++ b/Source/WTF/wtf/PlatformRegisters.h
+@@ -39,6 +39,8 @@
+ typedef ucontext_t mcontext_t;
+ #elif OS(QNX)
+ #include <ucontext.h>
++#elif OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++#include <srvros/thread_context.h>
+ #elif OS(SRVROS)
+ // No signal machine-context support is advertised for SrvrOS.
+ #else
+@@ -73,6 +75,13 @@
+ #elif OS(WINDOWS)
+ 
+ using PlatformRegisters = CONTEXT;
++
++#elif OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++
++struct PlatformRegisters {
++    void* stackPointer;
++    signal_context_snapshot snapshot;
++};
+ 
+ #elif HAVE(MACHINE_CONTEXT)
+ 
+--- a/Source/WTF/wtf/Threading.h
++++ b/Source/WTF/wtf/Threading.h
+@@ -316,6 +316,9 @@
+     }
+ 
+     void initializeInThread();
++#if OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++    void initializeSrvrOSContextIdentity();
++#endif
+ 
+     // Internal platform-specific Thread establishment implementation.
+     bool establishHandle(NewThreadContext&, StackAllocationSpecification, QOS, SchedulingPolicy);
+@@ -407,6 +410,11 @@
+ #endif
+     PlatformRegisters* m_platformRegisters { nullptr };
+     unsigned m_suspendCount { 0 };
++#if OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++    uint64_t m_srvContextTid { 0 };
++    uint64_t m_srvContextTicket { 0 };
++    PlatformRegisters m_srvContextRegisters { };
++#endif
+ #endif
+ 
+ #if OS(WINDOWS)
+--- a/Source/WTF/wtf/Threading.cpp
++++ b/Source/WTF/wtf/Threading.cpp
+@@ -206,6 +206,9 @@
+ 
+ void Thread::initializeInThread()
+ {
++#if OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++    initializeSrvrOSContextIdentity();
++#endif
+     if (m_stack.isEmpty())
+         m_stack = StackBounds::currentThreadStackBounds();
+     m_savedLastStackTop = stack().origin();
+--- a/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
++++ b/Source/WTF/wtf/posix/ThreadingPOSIX.cpp
+@@ -44,6 +44,13 @@
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/ThreadingPrimitives.h>
+ #include <wtf/WTFConfig.h>
++#if OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++extern "C" {
++#include <srvros/sys.h>
++}
++#include <srvros/thread_context.h>
++#include <limits.h>
++#endif
+ 
+ #if OS(HAIKU)
+ #include <OS.h>
+@@ -96,6 +103,37 @@
+ #endif
+ 
+ namespace WTF {
++
++#if OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++// Never acquire an allocator or stdio lock while another thread may be frozen.
++[[noreturn]] static void srvContextFatal() { _exit(128 + SIGABRT); __builtin_trap(); }
++
++void Thread::initializeSrvrOSContextIdentity()
++{
++    long tid = srv_thread_self();
++    if (tid <= 0 || m_srvContextTid)
++        srvContextFatal();
++    m_srvContextTid = static_cast<uint64_t>(tid);
++}
++
++// Validate the exact returned v1 record. No register state is omitted.
++static bool srvContextValid(const srv_thread_context_v1& out, uint64_t ticket, uint64_t tid, const StackBounds& stack)
++{
++    static_assert(sizeof(srv_thread_context_v1) == 720);
++    static_assert(sizeof(signal_context_snapshot) == 688);
++    return out.size == sizeof(out) && out.version == SRV_THREAD_CONTEXT_VERSION
++        && out.ticket == ticket && out.target_tid == tid
++        && out.context.size == sizeof(out.context) && out.context.version == SIGNAL_CONTEXT_VERSION
++        && out.context.token == ticket
++        && stack.contains(reinterpret_cast<void*>(out.context.rsp));
++}
++
++static void srvContextCancelOrFatal(uint64_t ticket)
++{
++    if (srv_thread_suspend_cancel(ticket))
++        srvContextFatal();
++}
++#endif
+ 
+ Thread::~Thread() = default;
+ 
+@@ -194,6 +232,12 @@
+ 
+ void Thread::initializePlatformThreading()
+ {
++#if OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++    if (srv_thread_suspend_enable())
++        srvContextFatal();
++    g_wtfConfig.isThreadSuspendResumeSignalConfigured = true;
++    return;
++#else
+     if (!g_wtfConfig.isUserSpecifiedThreadSuspendResumeSignalConfigured) {
+         g_wtfConfig.sigThreadSuspendResume = SIGUSR1;
+         if (const char* string = getenv("JSC_SIGNAL_FOR_GC")) {
+@@ -236,6 +280,7 @@
+     bool signalIsInstalled = attemptToSetSignal(g_wtfConfig.sigThreadSuspendResume);
+     RELEASE_ASSERT(signalIsInstalled);
+ #endif
++#endif // normal SrvrOS context
+ }
+ 
+ #if OS(LINUX)
+@@ -247,7 +292,7 @@
+ 
+ void Thread::initializeCurrentThreadEvenIfNonWTFCreated()
+ {
+-#if !OS(DARWIN)
++#if !OS(DARWIN) && !(OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT))
+     RELEASE_ASSERT(g_wtfConfig.isThreadSuspendResumeSignalConfigured);
+     sigset_t mask;
+     sigemptyset(&mask);
+@@ -580,6 +625,48 @@
+     if (result != KERN_SUCCESS)
+         return makeUnexpected(result);
+     return { };
++#elif OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++    if (!m_suspendCount) {
++        if (!m_srvContextTid || m_srvContextTicket || m_platformRegisters)
++            srvContextFatal();
++        long request = srv_thread_suspend_request(m_srvContextTid);
++        if (request <= 0)
++            srvContextFatal();
++        uint64_t ticket = static_cast<uint64_t>(request);
++        long start = srv_monotonic_us();
++        if (start < 0 || start > LONG_MAX - 10000000) {
++            srvContextCancelOrFatal(ticket);
++            srvContextFatal();
++        }
++        long previous = start;
++        for (unsigned polls = 0; polls < 100000; ++polls) {
++            srv_thread_context_v1 out { };
++            long rc = srv_thread_suspend_snapshot(ticket, &out);
++            if (!rc) {
++                if (!srvContextValid(out, ticket, m_srvContextTid, m_stack)) {
++                    srvContextCancelOrFatal(ticket);
++                    srvContextFatal();
++                }
++                m_srvContextRegisters = { reinterpret_cast<void*>(out.context.rsp), out.context };
++                m_srvContextTicket = ticket;
++                m_platformRegisters = &m_srvContextRegisters;
++                ++m_suspendCount;
++                return { };
++            }
++            if (rc != -EAGAIN)
++                break;
++            long now = srv_monotonic_us();
++            if (now < previous || now >= start + 10000000)
++                break;
++            previous = now;
++            srv_yield();
++        }
++        srvContextCancelOrFatal(ticket);
++        // MachineStackMarker skips ordinary errors: never let GC omit a live peer.
++        srvContextFatal();
++    }
++    ++m_suspendCount;
++    return { };
+ #else
+     if (!m_suspendCount) {
+         targetThread.store(this);
+@@ -606,6 +693,19 @@
+ {
+ #if OS(DARWIN)
+     thread_resume(m_platformThread);
++#elif OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++    if (!m_suspendCount || !m_srvContextTicket || !m_platformRegisters)
++        srvContextFatal();
++    if (m_suspendCount == 1) {
++        uint64_t ticket = m_srvContextTicket;
++        m_platformRegisters = nullptr;
++        m_srvContextTicket = 0;
++        --m_suspendCount;
++        if (srv_thread_suspend_resume(ticket))
++            srvContextFatal();
++        return;
++    }
++    --m_suspendCount;
+ #else
+     if (m_suspendCount == 1) {
+         // When allowing sigThreadSuspendResume interrupt in the signal handler by sigsuspend and SigThreadSuspendResume is actually issued,
+--- a/Source/JavaScriptCore/runtime/MachineContext.h
++++ b/Source/JavaScriptCore/runtime/MachineContext.h
+@@ -40,6 +40,13 @@
+ namespace MachineContext {
+ 
+ template<typename T = void*> T stackPointer(const PlatformRegisters&);
++#if OS(SRVROS) && defined(SRVROS_NORMAL_THREAD_CONTEXT)
++template<typename T = void*> inline T framePointer(const PlatformRegisters& regs) { return std::bit_cast<T>(static_cast<uintptr_t>(regs.snapshot.rbp)); }
++inline std::optional<CodePtr<PlatformRegistersPCPtrTag>> instructionPointer(const PlatformRegisters& regs)
++{
++    return std::optional<CodePtr<PlatformRegistersPCPtrTag>>(std::in_place, reinterpret_cast<void*>(regs.snapshot.rip));
++}
++#endif
+ 
+ #if OS(WINDOWS) || HAVE(MACHINE_CONTEXT)
+ template<typename T = void*> T framePointer(const PlatformRegisters&);
