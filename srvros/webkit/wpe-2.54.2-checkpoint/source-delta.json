@@ -1,0 +1,179 @@
+{
+  "source_archive_sha256": "f3284e19e47fcb5ac8c63c2e1c113dbd65b2423eb8a545f5b345707829004f56",
+  "patch_sha256": "f2341297a1fbbc3cb61655c3f2868621ea57dae4af758fae2a44bd6c0a48a11f",
+  "scope": [
+    "CMakeLists.txt",
+    "Source",
+    "Tools"
+  ],
+  "files": {
+    "Source/JavaScriptCore/PlatformWPE.cmake": {
+      "pristine": "b4e14df19e9e97c56fd30d1dac5e382f64bf82b2fbb739c9b93fb96c22638ab6",
+      "candidate": "fe8bcf7f28422a92daf76d7def31a8565d8cf91f859bb7e84269683a53c5f4b9"
+    },
+    "Source/JavaScriptCore/heap/BlockDirectory.cpp": {
+      "pristine": "3d5f0db5f516f9d8ed9fd19d40822f322e5db04f3c328d833fa829808df71ef6",
+      "candidate": "3cba8b81a13f5daa46a8367c7f2e54aaef36c5c81a97473cb23b97f05aa92629"
+    },
+    "Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp": {
+      "pristine": "5783a06d7f636312f591dc9fc3076bf235b20fa45ef8b5e024f0f014b34a9233",
+      "candidate": "f65f4122f26b626d8c3bac3a04ae40dd110f8b569b4c9c6008e524a477d33b56"
+    },
+    "Source/JavaScriptCore/shell/PlatformWPE.cmake": {
+      "pristine": "faa5316048d37f0eb6e8ba582391b73b6e01db864b6afd5075ca27ac39d5f507",
+      "candidate": "1b7e9f8f20b4684324e9c4d91df244ad5a5a069474feb65d36bb810c681526b2"
+    },
+    "Source/WTF/wtf/Int128.cpp": {
+      "pristine": "b2db8b9dd6aad2692223791e74b46c77522d3d0d2bd0e1c808c69c90fd5351b8",
+      "candidate": "307ab03ba9a51fbda148d755a27a4a83126e36977a1f49a26ec11a5265b868fd"
+    },
+    "Source/WTF/wtf/Int128.h": {
+      "pristine": "a0b604fe459ffb48e74d079ac380e29c3532ccdd874418e271a9a9dceef435c5",
+      "candidate": "71767760911497c63ec771dc1bed99334f7ace09d7e6c8d844c0dd0db26861ca"
+    },
+    "Source/WTF/wtf/InlineASM.h": {
+      "pristine": "6305669014715bc26ec80a370951adfec0eee411def10ad5eae6b8042defa3d1",
+      "candidate": "f44a8b23db2f7cd1d2a8a05a697e3f453a2c5e6bb3c459c619a8f1571f1fafe5"
+    },
+    "Source/WTF/wtf/AvailableMemory.cpp": {
+      "pristine": "eb41d03d1bdb89c469c3e8b1106f90966345395802e6bb00a65b6b4b384db594",
+      "candidate": "ac1fb2339ccf52b7b134298816ce1c5aa44d0462bb66c34b8f68e03200d027bf"
+    },
+    "Source/WTF/wtf/PlatformOS.h": {
+      "pristine": "ad5594b0edbcd6d588c255e70a9f5bbcd2a35a43f54cdd4f9bc61954398996e5",
+      "candidate": "66382569c07e5ae78a630308841518ca8c4672ee4b1d36dcde88e412053bfa5c"
+    },
+    "Source/WTF/wtf/PlatformRegisters.h": {
+      "pristine": "22fc1bf9d399d31f62f817b78deeaef71fc7ef249394596f2b034494e5afb7d5",
+      "candidate": "b346b78b9cf2fe580087e3877d35fd50d2e5a0f863739e28e6d6c0d9d8a4c1dc"
+    },
+    "Source/WTF/wtf/PlatformUse.h": {
+      "pristine": "3eaf865d131699e643e079a417a37d28ef88de525c6361d213e24c3460b075be",
+      "candidate": "1b88d4d8288c0f8fa62da79ef407fa14a2afefc39213ae6a2e6aad8d0bc67f9e"
+    },
+    "Source/WTF/wtf/SIMDUTF.cpp": {
+      "pristine": "ab5569c63c67d5781d5276791e433d2c2d30dd469fff7f31f0a89d16a018d0d6",
+      "candidate": "97396bb346db15c9b68d2c6ae6bc4fc13b99003d2adddbc4c1dd24210a582d34"
+    },
+    "Source/WTF/wtf/FileSystem.cpp": {
+      "pristine": "3ccf6fc3f4562fea69261258f2d0c9aa27413c1c0e00725b2b8cdd2b331e8c07",
+      "candidate": "943ab8cdc389c764d127df4097287940dcf1582acc76bf8d03c4cfcc1fbbe70f"
+    },
+    "Source/WTF/wtf/PlatformWPE.cmake": {
+      "pristine": "232f27e40950eb87176a34127b20531e7de1043230e1e4bba5e1cb3b62bf7fa5",
+      "candidate": "975a7caffca93dd86a028cdf5d1299d13e8186ae443d3f8c04d118d529c83095"
+    },
+    "Source/WTF/wtf/generic/MemoryFootprintGeneric.cpp": {
+      "pristine": "b175bd6e84fdf33f5cac9fea2bacb8efd40a3f2eada00bab6a4ac594acc4bfaf",
+      "candidate": "53152e14d426308c4d93c6f40cc5b83914c0fbc3154cf9797ae2e24da3365cfc"
+    },
+    "Source/WTF/wtf/posix/FileHandlePOSIX.cpp": {
+      "pristine": "0cf2038d9413549017348559cc28c49b2ca027b68cce59d05ed31e740b574ef4",
+      "candidate": "288224bec539841a9cf7680d02ba1774a77b20f67e8dc522cc51bc50413ba413"
+    },
+    "Source/WTF/wtf/threads/Signals.cpp": {
+      "pristine": "d6153280a1b2d176f75f90693e9ff7ff064bbe7049a59d04697654777e05d095",
+      "candidate": "21fb1668a3b5dae2092e4de12472fe9ec3aab1e71e0ba0d0d7cccfd04eb1079b"
+    },
+    "Source/WebCore/PlatformWPE.cmake": {
+      "pristine": "00eecb12eba16376f09bb2d87426836ea6b253aa8d6185ddd1bff38c958e3854",
+      "candidate": "3fd52c73be7d7301d6ebf853787d2706691b89b06f592da77dbb69545e40c2ba"
+    },
+    "Source/WebCore/platform/ScrollAnimator.cpp": {
+      "pristine": "b8cfc4a23d7961d9920c534a8882b77d3a8b885f8bb4e1c8a90e262297caeff6",
+      "candidate": "fe27981bed99f8e3f411c312b3ad684d56acf1738abe93eaafc7911afa1952e9"
+    },
+    "Source/WebCore/platform/graphics/ShareableBitmap.cpp": {
+      "pristine": "cffae89d31180cb06116b102891bdccc0a643141911f03906e2a8b5baf47b365",
+      "candidate": "aa2631eafe909aebdad2b76748265c67cae4c53e8904311f81a037dba6684d73"
+    },
+    "Source/WebCore/platform/unix/SharedMemoryUnix.cpp": {
+      "pristine": "f22fcd5914b390f057db6d976543ca6d4d31467f8d350df70d234f7380197cf4",
+      "candidate": "fdee8b17851bf2d5f4345d64be7611e1273b7217bbf1098f0575dd720f8d1354"
+    },
+    "Source/WebKit/PlatformWPE.cmake": {
+      "pristine": "19052db9f9621cbedcbd4da6bdf725e176e859fb645a91a956b0f161400a22a1",
+      "candidate": "fc4277271c09d9190bcda7ec3ef3aaed4a479a0c254efe5ec4599771c6950bdd"
+    },
+    "Source/WebKit/CMakeLists.txt": {
+      "pristine": "7998de257fa5bec7c626b36ed9ee6daffb0ded327ef8b66ed95a9df4371a2f04",
+      "candidate": "67cfa9eda0bbe4e022f864dc0c1f76c24d591c3eb53bd6f169e2159b6d816d0a"
+    },
+    "Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp": {
+      "pristine": "a9d3ae65043e3d6a7871de71a125405b9cc13c9085d8804fd6bc4af7eef5f832",
+      "candidate": "873d3846887b6f5a58d6bc2065eab66333d70ca1392d1c1afb8af118597edd97"
+    },
+    "Source/WebKit/UIProcess/skia/BackingStoreSkia.cpp": {
+      "pristine": "dcaa9dea71dc1ac5bc49ed851ad02f550313d502eaf1b5190f6ee912dc2837d5",
+      "candidate": "7182dde8b0cf7257682c629738f34580cd4f1a133a5f376720aeeaaf2b8cec45"
+    },
+    "Source/WebKit/UIProcess/wpe/AcceleratedBackingStore.cpp": {
+      "pristine": "425e40244b2a8309f6ddb2a38120087b8c0be33fd0b7aa41c6e016b79f864f35",
+      "candidate": "8426d4749e4d92c1c5485435291a2ac897a8d3ebe91854bf73dee76c22263428"
+    },
+    "Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp": {
+      "pristine": "4a23dfd8f44bfd10326c0c3b817e6b2450c3b5087b0d9a796941ad6b58f5dcbb",
+      "candidate": "e4792cf1ce9a4a48ea090f81e810062e4efd23d36938d1d2947a248a575a1114"
+    },
+    "Source/bmalloc/bmalloc/bmalloc.h": {
+      "pristine": "6ba497177c4bf9d15ce1fec2b8038f26dc901e63f1190bd842a13fc310dd0c67",
+      "candidate": "a9143fdbc94523a9e18127a4642044ca2fbcda2bdac2d610c443691307e070d1"
+    },
+    "Source/cmake/OptionsWPE.cmake": {
+      "pristine": "886f92527e498ed07fd1d83ac6d759ac3002fe1b0cc6410c265aebaad90656df",
+      "candidate": "2755a0c6d2c5e3d18d53790daca784a3b46a018e5305964e3630e6324ef8e028"
+    },
+    "Source/cmake/OptionsCommon.cmake": {
+      "pristine": "d28e8c30b3a4ebd4b521ff5f027bd56ad2f4b1a325ca45bac4163ff517d54ade",
+      "candidate": "8ab6a984dd8f2d1712ceb3ad3e571f0dae33f30a6aaa26009033a9ef240fd932"
+    },
+    "Source/cmake/WebKitCommon.cmake": {
+      "pristine": "fd9902edefdcee19c623f6bb5d6e88bab4774245ac8042d188e16bae09963469",
+      "candidate": "d17e768bbb6dc1aacac8fabefb6bc191f4fe789ba7089b3e8af5dba44ffa78bb"
+    },
+    "Source/ThirdParty/skia/CMakeLists.txt": {
+      "pristine": "571da2e001441b9f990e2cf6ce4009d0f722bdcc1b43730e609b7af20098fd54",
+      "candidate": "8f19419e7c00e7a901af3224c654877f9b2beff4243d40e8456076fb7d80f64e"
+    },
+    "Source/ThirdParty/skia/src/core/SkMesh.cpp": {
+      "pristine": "694f3e66d822a9782af8c0c07d8c52f4b491709597d1cf4abd57f6c377eb5dad",
+      "candidate": "3e43478c3c6cebc6dd87868b9ac5d3c9951468c41cec4f07fb9d37208b444121"
+    },
+    "Source/ThirdParty/skia/src/sksl/SkSLString.cpp": {
+      "pristine": "9be20bf974b762a42ab7af7de0454c521e2215ff43d6f8698a37158084cf5f97",
+      "candidate": "dd5edb6a00b90ae40e4cef6d50d6eb5fbeebb5a5b70449f44ed6fc83ce3a2ea9"
+    },
+    "Source/ThirdParty/skia/src/sksl/tracing/SkSLDebugTracePriv.cpp": {
+      "pristine": "24ca944a2d81a6c575916646fa782e9d741388b5723542560372a51fd61829b6",
+      "candidate": "9e92f13fc9df98fbb305042c96df493f9535cca0e2616bd2a31319270c9e89f7"
+    },
+    "Source/ThirdParty/skia/src/utils/SkShaderUtils.cpp": {
+      "pristine": "270f37fccb671678a7a8988c140eb4b559ac602def93e0c7787a6d2810a88a6a",
+      "candidate": "f788ef54af45d684f383442fef1cd159cd407e914dc2145e1f483b3086b4b5ce"
+    },
+    "Source/ThirdParty/xdgmime/src/xdgmimecache.h": {
+      "pristine": "1ff0b96720696b9059e4202fd0c627bf08f2013b747d51512dd554d87fd551bc",
+      "candidate": "2b678c18dfc30fadb200c06bf7ba8497419fb763c7a1362667f2434046163b62"
+    },
+    "Source/ThirdParty/xdgmime/src/xdgmimeint.h": {
+      "pristine": "f5f765b8a5388cc1e7fcd446b20f894233e6ad873bf54cc3f07f6b551bc1d26b",
+      "candidate": "cbb039892bcf7cbe9b9cecaee48ca63ecef104944395d9f86182ac3c1768376c"
+    },
+    "CMakeLists.txt": {
+      "pristine": "6261cdbed79a26d31a1a4c04811eadddc69dbccb4d0770db63f6c348375890a4",
+      "candidate": "e7f0744a9a642b56cff9a3c1d8958875e2a33a45d51226eddbe412a204f7930e"
+    }
+  },
+  "excluded_generated_files": [
+    "Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp.orig",
+    "Source/WTF/wtf/FileSystem.cpp.orig",
+    "Source/WTF/wtf/PlatformOS.h.orig",
+    "Source/WTF/wtf/SIMDUTF.cpp.orig",
+    "Source/WebCore/platform/ScrollAnimator.cpp.orig",
+    "Source/WebKit/Scripts/webkit/__pycache__/__init__.cpython-314.pyc",
+    "Source/WebKit/Scripts/webkit/__pycache__/messages.cpython-314.pyc",
+    "Source/WebKit/Scripts/webkit/__pycache__/model.cpython-314.pyc",
+    "Source/WebKit/Scripts/webkit/__pycache__/opaque_ipc_types.cpython-314.pyc",
+    "Source/WebKit/Scripts/webkit/__pycache__/parser.cpython-314.pyc"
+  ]
+}
