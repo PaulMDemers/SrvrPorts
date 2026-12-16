@@ -534,3 +534,19 @@ proof that a later fault has the same cause. No pointer or payload is logged.
 Cancellation has no supplied failure clock and is explicitly marked unknown.
 Original deadlines, poll caps, last-good data, poison and ownership remain
 unchanged. No retry, IRQ enabling, extra EC/SMBus access or reset is introduced.
+
+### Air6,1 Home with display-owned logging
+
+The matched SrvrOS `air61-services` target calls
+`battery_home_desktop_logged_session_run` after starting the Home logger.
+This entry requires an active logger and rejects nested sessions. It uses
+the ordinary explicit Home monitor, workspace hold, control revocation and
+process retirement. The caller owns the final save after display handback.
+The standalone Home entry still requires an inactive logger and stops its
+own logger. No firmware profile or polling limits change.
+
+Build with `tools/host-env.sh make air61-services test-battery-control
+test-battery-cache test-air61-battery-profile` in the matched OS tree.
+Exercise a staged v2 Home release with hardware_boot_smoke.py and
+`--probe-check --workspace-table gpt --air61-sustained-drag`. VM tests
+cover lifetime and logging. Actual EC samples require the qualified board.
