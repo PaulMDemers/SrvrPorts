@@ -1280,6 +1280,19 @@ static void query_return_boundary(void) {
     require_recovery_resources();
     irq_restore(f);
 }
+/* Only the display-owned Home session may lengthen a routine interval.
+ * Leave two seconds of the freshness window for scheduling and transfer.
+ * A host event still invalidates the cache and bypasses next_sample. */
+static uint64_t home_sample_interval(bool logged,bool refresh,bool previous_ok,
+                                     bool previous_ac,const struct battery_cache *cache) {
+    const struct battery_service_status *s=&cache->value;
+    if(logged && !refresh && previous_ok && cache->last_attempt_ok &&
+       s->state==BATTERY_SERVICE_ACTIVE && s->error==BATTERY_SERVICE_OK &&
+       (s->flags&BATTERY_CACHE_VALID) && previous_ac==!!(s->flags&BATTERY_CACHE_AC_PRESENT) &&
+       s->sample.relative_soc>25 && s->sample.relative_soc<=100)
+        return BATTERY_SERVICE_FRESH_US-BATTERY_SERVICE_INTERVAL_US;
+    return BATTERY_SERVICE_INTERVAL_US;
+}
 static void service_main(void *arg) {
     (void)arg;
     service.identity=scheduler_current_thread_id();
@@ -1292,6 +1305,7 @@ static void service_main(void *arg) {
     charger_refresh_locked();
     irq_restore(f);
     uint64_t next_sample=0;
+    uint64_t extended=0,refreshes=0,ac_changes=0,bad_samples=0;
     for(;;) {
         f=irq_save();bool stopping=service.stop;irq_restore(f);
         if(stopping)break;
@@ -1309,12 +1323,25 @@ static void service_main(void *arg) {
             service.cache.value.flags&=~BATTERY_CACHE_SAMPLING;
             /* A concurrent stop changes state to STOPPING, excluding late
              * publications while still permitting in-flight IO to retire. */
-            if(!(smbus_study || smbus_capture || mounted_home) || runtime.sampler.sample.generation>runtime.smbus_invalid_through)
-            (void)battery_cache_publish(&service.cache,&runtime.sampler.sample,
-                runtime.ac_present,runtime.ac_coherent,runtime.ac_sampled_us,timer_monotonic_us());
+            bool prior=service.cache.last_attempt_ok;
+            bool ac=(service.cache.value.flags&BATTERY_CACHE_AC_PRESENT)!=0;
+            uint64_t delay=BATTERY_SERVICE_INTERVAL_US;
+            if(refresh)refreshes++;
+            if(!(smbus_study || smbus_capture || mounted_home) ||
+               runtime.sampler.sample.generation>runtime.smbus_invalid_through) {
+                bool published=battery_cache_publish(&service.cache,&runtime.sampler.sample,
+                    runtime.ac_present,runtime.ac_coherent,runtime.ac_sampled_us,timer_monotonic_us());
+                if(published) {
+                    delay=home_sample_interval(outer_home_log,refresh,prior,ac,&service.cache);
+                    if(delay>BATTERY_SERVICE_INTERVAL_US)extended++;
+                } else if(service.cache.value.state==BATTERY_SERVICE_ACTIVE) {
+                    if(service.cache.value.error==BATTERY_SERVICE_AC_CHANGED)ac_changes++;
+                    if(service.cache.value.error==BATTERY_SERVICE_BAD_SAMPLE)bad_samples++;
+                }
+            }
             charger_refresh_locked();
             irq_restore(f);
-            next_sample=timer_monotonic_us()+BATTERY_SERVICE_INTERVAL_US;
+            next_sample=timer_monotonic_us()+delay;
         }
         /* One service-thread writer orders periodic and final records. A
          * preempted session-owner snapshot must not appear after retirement. */
@@ -1331,6 +1358,9 @@ static void service_main(void *arg) {
     /* Force the study through post-close scheduling while unrelated I/O is owned. */
     if(query_failed)scheduler_yield();
     protocol_failure_report("retired",service.cache.value.epoch);
+    if(outer_home_log)
+        console_printf("battery-home-poll: extended=%u refreshes=%u ac_changes=%u bad_samples=%u\n",
+            extended,refreshes,ac_changes,bad_samples);
     console_printf("battery-service: retired epoch=%u attempts=%u rejected=%u queries=%u notifications=%u attached=%u detached=%u heap=0 errors=0 denied=0\n",
         service.cache.value.epoch,service.cache.value.attempts,service.cache.value.rejected,
         runtime.queries,runtime.notifications,runtime.attached,runtime.detached);
