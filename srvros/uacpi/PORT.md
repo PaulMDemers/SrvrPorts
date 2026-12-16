@@ -605,3 +605,16 @@ This adds no EC or firmware permissions and no charger control.
 
 Test with `tools/battery_home_desktop_capture_smoke.py --air71 --transitions`,
 including `--case no-transition` for a clean incomplete timeout.
+
+### Air7,1 monitored display session
+
+The v54 owner opens the Home log and display before calling
+`battery_home_display_session_run`. Only this ordinary entry can use
+the Air7,1 bounded AML profile outside the timed Home captures. Each
+entry acquires the workspace hold, runs the continuous service, drains
+and retires it, quiesces logging and releases the hold. The caller
+closes the display before saving the final snapshot. No reset permission
+or charge control is added. The VM adapter accepts a complete BATTEST
+DSDT inside a BTST table to avoid competing with OVMF's DSDT. Exercise
+two entries with `tools/test_intel_gt_early_q35.py --air71-battery-model`
+in the parent tree. Physical acceptance remains machine-specific.
