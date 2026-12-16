@@ -112,13 +112,16 @@ static bool smbus_capture_parked(void) {
  * return. Neither grants fatal reset, general AML unwind or default startup. */
 static bool bounded_home, bounded_home_session, bounded_home_desktop, bounded_home_transitions;
 static bool bounded_home_owned(void) {
-    /* Air7,1 shares Air7,2 AML, but only the timed idle desktop owns Home. */
+    /* Air7,1 shares Air7,2 AML, but only timed desktop captures own Home. */
     if(runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
         return runtime.platform.bounded_samples_only && runtime.platform.smbus_capture_profile &&
             battery_bounded_home_entry(runtime.transition_mode,runtime.service_mode,owner==OWNER_SERVICE,
-                battery_bounded_home_desktop(bounded_home_desktop,smbus_controls,continuous_home,
-                    desktop_home,desktop_capture,desktop_session,desktop_transitions) &&
-                !desktop_work && !bounded_home && !bounded_home_session && !bounded_home_transitions &&
+                (bounded_home_desktop!=bounded_home_transitions) &&
+                (battery_bounded_home_desktop(bounded_home_desktop,smbus_controls,continuous_home,
+                     desktop_home,desktop_capture,desktop_session,desktop_transitions) ||
+                 battery_bounded_home_transitions(bounded_home_transitions,smbus_controls,continuous_home,
+                     desktop_home,desktop_capture,desktop_session,desktop_transitions)) &&
+                !desktop_work && !bounded_home && !bounded_home_session &&
                 !smbus_capture && !smbus_study,
                 mounted_home&&workspace_mount_hold_valid(smbus_workspace_hold),auto_return,workspace_image_busy());
     }

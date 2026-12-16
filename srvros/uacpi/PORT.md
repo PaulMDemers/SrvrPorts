@@ -591,3 +591,17 @@ Build `acpi-air71-battery-kernel acpi-air71-battery-vm-kernel` and test
 with `tools/battery_home_desktop_capture_smoke.py --air71`. Also check
 `--case profile-refusal`, `--case query-refusal` and `--case uncertain-ack`.
 The last case must halt without releasing or unmounting the workspace.
+
+### Air7,1 guided Home AC capture
+
+Use `--air71-battery-home-transitions` for a separate guided session
+on the mounted workspace. The idle and transition owners are mutually
+exclusive. Only the latter enables the three-phase desktop prompts.
+Each phase requires three stable fresh samples, matching current and
+indicator text, and its own saved screenshot before advancement.
+The existing mounted-fault policy, exact mount hold, 4096-event cap,
+120-second phase deadlines and eight-minute watchdog remain in effect.
+This adds no EC or firmware permissions and no charger control.
+
+Test with `tools/battery_home_desktop_capture_smoke.py --air71 --transitions`,
+including `--case no-transition` for a clean incomplete timeout.
