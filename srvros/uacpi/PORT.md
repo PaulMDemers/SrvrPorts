@@ -539,3 +539,22 @@ proof that a later fault has the same cause. No pointer or payload is logged.
 Cancellation has no supplied failure clock and is explicitly marked unknown.
 Original deadlines, poll caps, last-good data, poison and ownership remain
 unchanged. No retry, IRQ enabling, extra EC/SMBus access or reset is introduced.
+
+## MacBookAir7,1 isolated five-sample diagnostic
+
+Build from the matched SrvrOS checkout with
+`tools/host-env.sh make -j2 acpi-air71-battery-kernel test-air71-battery-profile`.
+The dedicated `SRVROS_BATTERY_AIR71` adapter requires the Air7,1 GPU
+subsystem and passive resource gate, all eight SSDTs including its
+Cpu0Ist fingerprint, and the existing runtime memory and event checks.
+The DSDT and query methods match Air7,2. The bounded owner requires
+parked storage, automatic return and no mounted Home or active image.
+Only the isolated five-sample command is intended for this profile.
+No firmware changes or additional I/O permissions are required.
+
+The guest starts automatically with `--air71-battery-capture` on the
+matching laptop-probe stage. It has no interactive steps. Keep AC
+connected. A complete diagnostic requires five samples, restored event
+sources, clean worker teardown and saved logs. Native accuracy and
+continuous monitoring are unverified. The normal kernel and both
+other Air adapters retain their existing policies.
