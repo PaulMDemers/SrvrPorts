@@ -131,13 +131,17 @@ static bool mounted_home_owned(void) {
     return mounted_home && workspace_mount_hold_valid(smbus_workspace_hold) && !workspace_image_busy();
 }
 static bool native_query_return_scope(void) {
-    return air61_home_owned() || (runtime.platform.query_policy==BATTERY_QUERY_AIR72 &&
+    return air61_home_owned() || (!runtime.platform.bounded_samples_only && runtime.platform.query_policy==BATTERY_QUERY_AIR72 &&
         (capture_storage_parked() || (mounted_home_owned() && runtime.platform.smbus_capture_profile)));
 }
-static bool air61_smbus_owned(void) {
-    if(runtime.platform.query_policy!=BATTERY_QUERY_AIR61 || !runtime.platform.bounded_samples_only ||
+static bool bounded_smbus_owned(void) {
+    if(!runtime.platform.bounded_samples_only ||
        !runtime.platform.smbus_capture_profile)return false;
     bool capture=smbus_capture&&!smbus_controls&&!mounted_home&&!smbus_study;
+    /* Air7,1 shares the Air7,2 query table but only owns short captures. */
+    if(runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
+        if(smbus_files || smbus_transitions)return false;
+    } else if(runtime.platform.query_policy!=BATTERY_QUERY_AIR61)return false;
     if(smbus_files)return battery_bounded_files_entry(runtime.transition_mode,runtime.service_mode,
         owner==OWNER_SERVICE,capture&&!smbus_transitions,auto_return,smbus_capture_parked(),
         workspace_active(),workspace_image_ready());
@@ -145,9 +149,9 @@ static bool air61_smbus_owned(void) {
         capture,auto_return,smbus_capture_parked(),workspace_active(),workspace_image_busy(),scheduler_io_active());
 }
 static bool smbus_owned(void) {
-    return air61_smbus_owned() || air61_home_owned() || (smbus_study && runtime.platform.model_smbus_queries && battery_platform_workspace_study_allowed() &&
+    return bounded_smbus_owned() || air61_home_owned() || (smbus_study && runtime.platform.model_smbus_queries && battery_platform_workspace_study_allowed() &&
         (smbus_workspace_hold?workspace_mount_hold_valid(smbus_workspace_hold):!workspace_active())) ||
-        ((smbus_capture_parked() || mounted_home_owned()) && runtime.platform.smbus_capture_profile &&
+        (!runtime.platform.bounded_samples_only && (smbus_capture_parked() || mounted_home_owned()) && runtime.platform.smbus_capture_profile &&
          runtime.platform.query_policy==BATTERY_QUERY_AIR72);
 }
 static struct {
@@ -1132,10 +1136,10 @@ static bool runtime_open(void *rsdp,struct limine_memmap_response *map,bool tran
     transfer_failure=(struct battery_transfer_diagnostic){0};
     first_protocol_failure=(struct battery_protocol_diagnostic){0};
     if(!battery_platform_open(&runtime.platform,rsdp,map)){console_write("battery: REFUSED platform/resource ownership preflight\n");return false;}
-    if(smbus_transitions && (runtime.platform.query_policy!=BATTERY_QUERY_AIR61 || !air61_smbus_owned())) {
+    if(smbus_transitions && (runtime.platform.query_policy!=BATTERY_QUERY_AIR61 || !bounded_smbus_owned())) {
         console_write("battery: REFUSED Air6,1 parked AC transition owner\n");return false;
     }
-    if(runtime.platform.bounded_samples_only && !air61_smbus_owned() && !air61_home_owned() && !battery_bounded_entry(transitions,service_mode,owner==OWNER_DIAGNOSTIC,auto_return,
+    if(runtime.platform.bounded_samples_only && !bounded_smbus_owned() && !air61_home_owned() && !battery_bounded_entry(transitions,service_mode,owner==OWNER_DIAGNOSTIC,auto_return,
        workspace_parked_device()!=NULL,workspace_active(),workspace_image_busy(),scheduler_io_active())) {
         console_write("battery: REFUSED restricted profile requires an admitted Home or diagnostic owner\n");return false;
     }
@@ -2197,6 +2201,14 @@ bool battery_smbus_diagnostic_run(void *rsdp,struct limine_memmap_response *map)
         (uint64_t)!!(final.flags&BATTERY_CACHE_FRESH),(uint64_t)!!(final.flags&BATTERY_CACHE_VALID),
         clean?"yes":"NO",(uint64_t)smbus_capture_parked());
     if(!clean)unsafe("SMBus capture retirement proof");
+    /* Report the already-copied fresh cache only after the worker has retired. */
+    if(exercised && runtime.platform.bounded_samples_only && runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
+        const struct sbs_snapshot *s=&snapshot.sample;
+        console_printf("battery-air71: generation=%u ac=%u soc=%u voltage_uv=%u current_ua=%d capacity=%u full=%u design=%u unit=%u temp_mc=%d valid=%u\n",
+            s->generation,(uint64_t)!!(snapshot.flags&BATTERY_CACHE_AC_PRESENT),(uint64_t)s->relative_soc,
+            s->voltage_uv,s->current_ua,s->remaining_capacity,s->full_capacity,s->design_capacity,
+            (uint64_t)s->capacity_unit,(int64_t)s->temperature_mc,(uint64_t)s->valid);
+    }
     smbus_capture=false;smbus_capture_volume=NULL;return exercised;
 }
 /* Attended Air6,1 consumer of the same parked service. All EC/AML work stays

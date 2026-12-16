@@ -501,6 +501,8 @@ bool battery_platform_open(struct battery_platform *p,void *rsdp,struct limine_m
     if(model.fault>=62){p->model_smbus_queries=true;p->smbus_capture_profile=true;}
 #ifdef SRVROS_BATTERY_AIR61
     p->query_policy=BATTERY_QUERY_AIR61;p->bounded_samples_only=true;
+#elif defined(SRVROS_BATTERY_AIR71)
+    p->query_policy=BATTERY_QUERY_AIR72;p->bounded_samples_only=true;
 #endif
     if((model.fault>=41 && model.fault<=47) || model.fault==61)p->model_query_checkpoint=model_query_checkpoint;
     if(model.fault==40)p->model_transfer_wait=model_transfer_wait;

@@ -540,7 +540,7 @@ Cancellation has no supplied failure clock and is explicitly marked unknown.
 Original deadlines, poll caps, last-good data, poison and ownership remain
 unchanged. No retry, IRQ enabling, extra EC/SMBus access or reset is introduced.
 
-## MacBookAir7,1 isolated five-sample diagnostic
+## MacBookAir7,1 isolated battery diagnostics
 
 Build from the matched SrvrOS checkout with
 `tools/host-env.sh make -j2 acpi-air71-battery-kernel test-air71-battery-profile`.
@@ -549,7 +549,7 @@ subsystem and passive resource gate, all eight SSDTs including its
 Cpu0Ist fingerprint, and the existing runtime memory and event checks.
 The DSDT and query methods match Air7,2. The bounded owner requires
 parked storage, automatic return and no mounted Home or active image.
-Only the isolated five-sample command is intended for this profile.
+The separate short SMBus capture excludes files, transitions and Home.
 No firmware changes or additional I/O permissions are required.
 
 The guest starts automatically with `--air71-battery-capture` on the
@@ -558,3 +558,11 @@ connected. A complete diagnostic requires five samples, restored event
 sources, clean worker teardown and saved logs. Native accuracy and
 continuous monitoring are unverified. The normal kernel and both
 other Air adapters retain their existing policies.
+
+Use `--air71-battery-smbus` for the parked event diagnostic. Query 0x10
+uses the serialized host helper with the existing idle and alarm checks.
+Only a confirmed alarm permits zero acknowledgement to SSTS. No AML
+_Q10 dispatch or additional AML permissions. Require a natural event and
+fresh generation >=3 within 30 seconds, clean retirement and saved proof.
+Test with `acpi-air71-battery-vm-kernel` and
+`tools/battery_native_smbus_smoke.py --air71 --case alarm-other`.
