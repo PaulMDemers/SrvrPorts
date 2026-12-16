@@ -618,3 +618,18 @@ or charge control is added. The VM adapter accepts a complete BATTEST
 DSDT inside a BTST table to avoid competing with OVMF's DSDT. Exercise
 two entries with `tools/test_intel_gt_early_q35.py --air71-battery-model`
 in the parent tree. Physical acceptance remains machine-specific.
+### Air6,1 Home with display-owned logging
+
+The matched SrvrOS `air61-services` target calls
+`battery_home_desktop_logged_session_run` after starting the Home logger.
+This entry requires an active logger and rejects nested sessions. It uses
+the ordinary explicit Home monitor, workspace hold, control revocation and
+process retirement. The caller owns the final save after display handback.
+The standalone Home entry still requires an inactive logger and stops its
+own logger. No firmware profile or polling limits change.
+
+Build with `tools/host-env.sh make air61-services test-battery-control
+test-battery-cache test-air61-battery-profile` in the matched OS tree.
+Exercise a staged v2 Home release with hardware_boot_smoke.py and
+`--probe-check --workspace-table gpt --air61-sustained-drag`. VM tests
+cover lifetime and logging. Actual EC samples require the qualified board.

@@ -88,6 +88,7 @@ static uint64_t smbus_workspace_hold;
 static bool mounted_home;
 /* Continuous sessions require an explicit command, capture or Home boot profile. */
 static bool smbus_transitions;
+static bool outer_home_log;
 static bool continuous_home, desktop_home, desktop_capture, desktop_transitions, desktop_session, desktop_work;
 static uint64_t home_session_events;
 static bool desktop_reopen_test, desktop_capacity_test, desktop_lifecycle_trial, desktop_navigation_trial;
@@ -2477,10 +2478,13 @@ static bool workspace_controls_test(void *rsdp,struct limine_memmap_response *ma
     else if(desktop_session)console_write("battery-home-monitor: begin continuous=yes log_interval_us=5000000 native=explicit-session\n");
     else if(home)console_write(continuous_home?"battery-home-monitor: begin continuous=yes log_interval_us=5000000 native=disabled\n":"battery-home-session: limit=512 per_session=yes startup=disabled\n");
     if(files)console_printf("battery-control-files: begin pending-application-jobs=yes native=%s\n",home?"explicit":"disabled");
-    bool logging=!desktop_home || ((desktop_capture || display_session)?workspace_log_active():desktop_power_test?workspace_log_start_checkpoints():workspace_log_start());
+    bool logging=!desktop_home || ((desktop_capture || display_session || outer_home_log)?workspace_log_active():desktop_power_test?workspace_log_start_checkpoints():workspace_log_start());
     if(desktop_home)console_printf("battery-home-desktop: logging=%s apps=ordinary native=%s\n",logging?"started":"FAILED",desktop_capture?"explicit-capture":desktop_session?"explicit-session":"disabled");
     bool complete=logging && controls_test(rsdp,map,automatic,true,files);
-    if(desktop_home) {
+    if(outer_home_log) {
+        /* The display owner still needs to record handback before its final save. */
+        complete=complete && workspace_log_active();
+    } else if(desktop_home) {
         if(!workspace_log_quiesce(5000))unsafe("desktop logger retirement");
         bool saved=logging && (desktop_capture || display_session || workspace_log_stop());
         if(desktop_capture || display_session)console_write("battery-home-desktop: logger_retired=yes final_deferred=yes\n");
@@ -2524,13 +2528,20 @@ bool battery_home_display_session_run(void *rsdp,struct limine_memmap_response *
 }
 /* Explicit ordinary session, never selected by default boot or cache reads.
  * The same inherited lifetime and exact mount hold span every service epoch. */
-bool battery_home_desktop_session_run(void *rsdp,struct limine_memmap_response *map) {
-    if(desktop_home || desktop_capture || desktop_session || continuous_home || workspace_log_active())return false;
+static bool run_home_session(void *rsdp,struct limine_memmap_response *map,bool logged) {
+    if(desktop_home || desktop_capture || desktop_session || continuous_home || workspace_log_active()!=logged)return false;
     if(!battery_diagnostic_auto_return(false))return false;
+    outer_home_log=logged;
     desktop_home=desktop_session=true;
     bool ok=workspace_controls_test(rsdp,map,false,0,true,true);
-    desktop_home=desktop_session=false;
+    desktop_home=desktop_session=outer_home_log=false;
     return ok;
+}
+bool battery_home_desktop_session_run(void *rsdp,struct limine_memmap_response *map) {
+    return run_home_session(rsdp,map,false);
+}
+bool battery_home_desktop_logged_session_run(void *rsdp,struct limine_memmap_response *map) {
+    return run_home_session(rsdp,map,true);
 }
 /* Boot-only diagnostic: no control capability is added to ordinary sessions. */
 bool battery_home_desktop_reopen_session_run(void *rsdp,struct limine_memmap_response *map) {
