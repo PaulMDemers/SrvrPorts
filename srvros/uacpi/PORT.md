@@ -566,3 +566,12 @@ _Q10 dispatch or additional AML permissions. Require a natural event and
 fresh generation >=3 within 30 seconds, clean retirement and saved proof.
 Test with `acpi-air71-battery-vm-kernel` and
 `tools/battery_native_smbus_smoke.py --air71 --case alarm-other`.
+
+The separate `--air71-battery-transitions` recipe uses the same parked
+owner and serialized host-event service for a guided AC, battery, AC
+test. Follow the console prompts with USB connected. Each phase needs
+three consecutive fresh coherent readings within 120 seconds. Discharge
+requires negative current. The longer recipe caps events at 4096 and
+retains aggregate counts. Files and mounted Home remain excluded. Test
+using `tools/battery_native_smbus_smoke.py --air71 --transitions`
+with the Air7,1 VM kernel.

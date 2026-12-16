@@ -138,9 +138,9 @@ static bool bounded_smbus_owned(void) {
     if(!runtime.platform.bounded_samples_only ||
        !runtime.platform.smbus_capture_profile)return false;
     bool capture=smbus_capture&&!smbus_controls&&!mounted_home&&!smbus_study;
-    /* Air7,1 shares the Air7,2 query table but only owns short captures. */
+    /* Air7,1 shares the Air7,2 query table but only owns parked captures. */
     if(runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
-        if(smbus_files || smbus_transitions)return false;
+        if(smbus_files)return false;
     } else if(runtime.platform.query_policy!=BATTERY_QUERY_AIR61)return false;
     if(smbus_files)return battery_bounded_files_entry(runtime.transition_mode,runtime.service_mode,
         owner==OWNER_SERVICE,capture&&!smbus_transitions,auto_return,smbus_capture_parked(),
@@ -1136,8 +1136,8 @@ static bool runtime_open(void *rsdp,struct limine_memmap_response *map,bool tran
     transfer_failure=(struct battery_transfer_diagnostic){0};
     first_protocol_failure=(struct battery_protocol_diagnostic){0};
     if(!battery_platform_open(&runtime.platform,rsdp,map)){console_write("battery: REFUSED platform/resource ownership preflight\n");return false;}
-    if(smbus_transitions && (runtime.platform.query_policy!=BATTERY_QUERY_AIR61 || !bounded_smbus_owned())) {
-        console_write("battery: REFUSED Air6,1 parked AC transition owner\n");return false;
+    if(smbus_transitions && !bounded_smbus_owned()) {
+        console_write("battery: REFUSED bounded parked AC transition owner\n");return false;
     }
     if(runtime.platform.bounded_samples_only && !bounded_smbus_owned() && !air61_home_owned() && !battery_bounded_entry(transitions,service_mode,owner==OWNER_DIAGNOSTIC,auto_return,
        workspace_parked_device()!=NULL,workspace_active(),workspace_image_busy(),scheduler_io_active())) {
@@ -2211,7 +2211,7 @@ bool battery_smbus_diagnostic_run(void *rsdp,struct limine_memmap_response *map)
     }
     smbus_capture=false;smbus_capture_volume=NULL;return exercised;
 }
-/* Attended Air6,1 consumer of the same parked service. All EC/AML work stays
+/* Attended Air6,1 and Air7,1 consumer of the same parked service. All EC/AML work stays
  * serialized in that service; this loop only reads the cache and prints prompts. */
 bool battery_smbus_transition_diagnostic_run(void *rsdp,struct limine_memmap_response *map) {
     if(query_study || query_capture || smbus_study || smbus_capture || owner!=OWNER_NONE ||
