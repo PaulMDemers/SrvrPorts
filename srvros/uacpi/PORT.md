@@ -575,3 +575,19 @@ requires negative current. The longer recipe caps events at 4096 and
 retains aggregate counts. Files and mounted Home remain excluded. Test
 using `tools/battery_native_smbus_smoke.py --air71 --transitions`
 with the Air7,1 VM kernel.
+
+### Air7,1 continuous Home capture
+
+Use `--air71-battery-home-desktop` for the three-minute idle Home
+capture. The bounded Air7,1 owner requires coherent service sampling,
+the exact mounted workspace hold and the explicit desktop capture.
+The monitor runs with Home and Text, logs event totals every five
+seconds and saves a screenshot before stopping. The capture keeps
+fault reset disabled while mounted. All clients, service and logger
+must retire before the hold can be released. This does not enable
+ordinary startup, file studies, desktop AC phases or charger control.
+
+Build `acpi-air71-battery-kernel acpi-air71-battery-vm-kernel` and test
+with `tools/battery_home_desktop_capture_smoke.py --air71`. Also check
+`--case profile-refusal`, `--case query-refusal` and `--case uncertain-ack`.
+The last case must halt without releasing or unmounting the workspace.

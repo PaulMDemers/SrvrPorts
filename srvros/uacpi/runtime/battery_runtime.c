@@ -111,7 +111,17 @@ static bool smbus_capture_parked(void) {
 /* An explicit diagnostic or ordinary session owns the mount through runtime
  * return. Neither grants fatal reset, general AML unwind or default startup. */
 static bool bounded_home, bounded_home_session, bounded_home_desktop, bounded_home_transitions;
-static bool air61_home_owned(void) {
+static bool bounded_home_owned(void) {
+    /* Air7,1 shares Air7,2 AML, but only the timed idle desktop owns Home. */
+    if(runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
+        return runtime.platform.bounded_samples_only && runtime.platform.smbus_capture_profile &&
+            battery_bounded_home_entry(runtime.transition_mode,runtime.service_mode,owner==OWNER_SERVICE,
+                battery_bounded_home_desktop(bounded_home_desktop,smbus_controls,continuous_home,
+                    desktop_home,desktop_capture,desktop_session,desktop_transitions) &&
+                !desktop_work && !bounded_home && !bounded_home_session && !bounded_home_transitions &&
+                !smbus_capture && !smbus_study,
+                mounted_home&&workspace_mount_hold_valid(smbus_workspace_hold),auto_return,workspace_image_busy());
+    }
     return runtime.platform.query_policy==BATTERY_QUERY_AIR61 && runtime.platform.bounded_samples_only &&
         runtime.platform.smbus_capture_profile && battery_bounded_home_entry(runtime.transition_mode,
         runtime.service_mode,owner==OWNER_SERVICE,((bounded_home&&!smbus_controls) ||
@@ -131,7 +141,7 @@ static bool mounted_home_owned(void) {
     return mounted_home && workspace_mount_hold_valid(smbus_workspace_hold) && !workspace_image_busy();
 }
 static bool native_query_return_scope(void) {
-    return air61_home_owned() || (!runtime.platform.bounded_samples_only && runtime.platform.query_policy==BATTERY_QUERY_AIR72 &&
+    return bounded_home_owned() || (!runtime.platform.bounded_samples_only && runtime.platform.query_policy==BATTERY_QUERY_AIR72 &&
         (capture_storage_parked() || (mounted_home_owned() && runtime.platform.smbus_capture_profile)));
 }
 static bool bounded_smbus_owned(void) {
@@ -149,7 +159,7 @@ static bool bounded_smbus_owned(void) {
         capture,auto_return,smbus_capture_parked(),workspace_active(),workspace_image_busy(),scheduler_io_active());
 }
 static bool smbus_owned(void) {
-    return bounded_smbus_owned() || air61_home_owned() || (smbus_study && runtime.platform.model_smbus_queries && battery_platform_workspace_study_allowed() &&
+    return bounded_smbus_owned() || bounded_home_owned() || (smbus_study && runtime.platform.model_smbus_queries && battery_platform_workspace_study_allowed() &&
         (smbus_workspace_hold?workspace_mount_hold_valid(smbus_workspace_hold):!workspace_active())) ||
         (!runtime.platform.bounded_samples_only && (smbus_capture_parked() || mounted_home_owned()) && runtime.platform.smbus_capture_profile &&
          runtime.platform.query_policy==BATTERY_QUERY_AIR72);
@@ -1139,7 +1149,7 @@ static bool runtime_open(void *rsdp,struct limine_memmap_response *map,bool tran
     if(smbus_transitions && !bounded_smbus_owned()) {
         console_write("battery: REFUSED bounded parked AC transition owner\n");return false;
     }
-    if(runtime.platform.bounded_samples_only && !bounded_smbus_owned() && !air61_home_owned() && !battery_bounded_entry(transitions,service_mode,owner==OWNER_DIAGNOSTIC,auto_return,
+    if(runtime.platform.bounded_samples_only && !bounded_smbus_owned() && !bounded_home_owned() && !battery_bounded_entry(transitions,service_mode,owner==OWNER_DIAGNOSTIC,auto_return,
        workspace_parked_device()!=NULL,workspace_active(),workspace_image_busy(),scheduler_io_active())) {
         console_write("battery: REFUSED restricted profile requires an admitted Home or diagnostic owner\n");return false;
     }
