@@ -550,3 +550,20 @@ test-battery-cache test-air61-battery-profile` in the matched OS tree.
 Exercise a staged v2 Home release with hardware_boot_smoke.py and
 `--probe-check --workspace-table gpt --air61-sustained-drag`. VM tests
 cover lifetime and logging. Actual EC samples require the qualified board.
+
+### Display-owned Home battery cadence
+
+The display-owned session keeps the two-second delay for startup, after
+a rejected sample or a host refresh, across AC changes and at or below
+25% charge. After two consecutive accepted samples on the same source
+with the latest charge above 25%, routine polling waits four seconds.
+SMBus invalidation still bypasses the timer. The six-second freshness
+test, independent query watchdog, transfer deadlines, charger checks
+and standalone sessions retain their existing behavior. A late or
+incoherent sample must still be withheld.
+
+Run `make test-battery-transfer test-battery-cache test-battery-event-accounting`
+in the matched SrvrOS checkout. The Home exit record includes the
+number of extended intervals, alarm refreshes and cache rejection causes.
+A VM with a different chipset exercises refusal. Verify real polling
+and power-source transitions on the matched Air6,1.
