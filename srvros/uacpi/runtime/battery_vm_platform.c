@@ -466,7 +466,20 @@ bool battery_platform_open(struct battery_platform *p,void *rsdp,struct limine_m
     const struct acpi_fadt *f=acpi_q35_fixture_fadt();if(!f||!p||!rsdp)return false;
     for(uint64_t i=0;i<acpi_table_count();i++){
         const struct acpi_table_info *t=acpi_table_at(i);const struct acpi_sdt_hdr *h=pmm_phys_to_virt(t->physical_address);
-        if(equal(t->signature,"DSDT",4)&&equal(h->oem_table_id,"BATTEST ",8)){if(dsdt)return false;dsdt=t->physical_address;model.fault=h->oem_revision;}
+        /* OVMF cannot install a second DSDT. The VM-only BTST envelope
+         * carries the same complete fixture without replacing firmware AML. */
+        uint64_t offset=0;
+        if(equal(t->signature,"BTST",4)) {
+            offset=sizeof(*h);
+            if(t->length<2*offset)return false;
+            h=pmm_phys_to_virt(t->physical_address+offset);
+            if(h->length!=t->length-offset)return false;
+        }
+        if(equal(h->signature,"DSDT",4)&&equal(h->oem_table_id,"BATTEST ",8)){
+            if(dsdt)return false;
+            dsdt=t->physical_address+offset;
+            model.fault=h->oem_revision;
+        }
     }
     if(!dsdt||model.fault>93||acpi_event_resources_parse(&p->events.resources,(const uint8_t *)f,f->hdr.length)||inw(0x602))return false;
     for(unsigned port=0x628;port<0x630;port++)if(inb(port))return false;
@@ -501,6 +514,8 @@ bool battery_platform_open(struct battery_platform *p,void *rsdp,struct limine_m
     if(model.fault>=62){p->model_smbus_queries=true;p->smbus_capture_profile=true;}
 #ifdef SRVROS_BATTERY_AIR61
     p->query_policy=BATTERY_QUERY_AIR61;p->bounded_samples_only=true;
+#elif defined(SRVROS_BATTERY_AIR71)
+    p->query_policy=BATTERY_QUERY_AIR72;p->bounded_samples_only=true;
 #endif
     if((model.fault>=41 && model.fault<=47) || model.fault==61)p->model_query_checkpoint=model_query_checkpoint;
     if(model.fault==40)p->model_transfer_wait=model_transfer_wait;

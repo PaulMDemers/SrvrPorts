@@ -1,4 +1,4 @@
-/* Compile-time isolated Air7,2 or Air6,1 diagnostic binding. */
+/* Compile-time isolated Air7,1, Air7,2 or Air6,1 diagnostic binding. */
 #include "battery_platform.h"
 #include "battery_native_policy.h"
 #include <srvros/acpi.h>
@@ -10,6 +10,9 @@
 #include <srvros/vmm.h>
 #include <uacpi/acpi.h>
 #include "../../../../kernel/src/arch/x86_64/io.h"
+#if defined(SRVROS_BATTERY_AIR71) && defined(SRVROS_BATTERY_AIR61)
+#error Select one battery platform
+#endif
 #ifdef SRVROS_BATTERY_AIR61
 #define NATIVE_GPU 0x0a26
 #define NATIVE_LPC 0x9c43
@@ -21,7 +24,11 @@
 #define NATIVE_LPC 0x9cc3
 #define NATIVE_HDAU 0x160c
 #define NATIVE_SMBUS 0x9ca2
+#ifdef SRVROS_BATTERY_AIR71
+#define NATIVE_NAME "Air7,1"
+#else
 #define NATIVE_NAME "Air7,2"
+#endif
 #endif
 static struct battery_platform *platform;
 static struct limine_memmap_response *map;
@@ -98,7 +105,11 @@ static bool aml_tables_match(void) {
         0xf7634c379cd72fe5ull,
         0xc010202e36fbc93dull,
         0xec2802855c9ba1f7ull,
+#ifdef SRVROS_BATTERY_AIR71
+        0x0fd16d4f28752315ull, /* Air7,1 Cpu0Ist */
+#else
         0x196a92da329719e3ull,
+#endif
         0x2d3515d0b8520937ull,
 #endif
     };
@@ -125,6 +136,9 @@ bool battery_platform_open(struct battery_platform *p,void *rsdp,struct limine_m
     size_t dn,en,fn;const uint8_t *d=table("DSDT",&dn),*e=table("ECDT",&en),*f=table("FACP",&fn);
 #ifdef SRVROS_BATTERY_AIR61
     if(!laptop_air61_power_resources(NATIVE_GPU,NATIVE_LPC,d,dn,e,en,f,fn))return refuse("air61-firmware-resources",0,1);
+#elif defined(SRVROS_BATTERY_AIR71)
+    if(!laptop_air71_power_resources(NATIVE_GPU,NATIVE_LPC,pci_read_config32(gpu,0x2c),d,dn,e,en,f,fn))
+        return refuse("air71-firmware-resources",0,1);
 #else
     if(!laptop_firmware_match(d,dn))return refuse("dsdt",d&&dn==35034?fingerprint(d,dn):0,0xe0f810cb41f75c0bull);
  #endif
@@ -200,6 +214,11 @@ bool battery_platform_open(struct battery_platform *p,void *rsdp,struct limine_m
     p->io=(struct ec_io){p,ec_status,ec_read,ec_command,ec_write};
 #ifdef SRVROS_BATTERY_AIR61
     p->query_policy=BATTERY_QUERY_AIR61;p->bounded_samples_only=true;p->smbus_capture_profile=true;
+#elif defined(SRVROS_BATTERY_AIR71)
+    /* Identical DSDT query methods. Permit only parked, bounded sampling. */
+    p->query_policy=BATTERY_QUERY_AIR72;
+    p->bounded_samples_only=true;
+    p->smbus_capture_profile=true;
 #else
     p->query_policy=BATTERY_QUERY_AIR72;p->smbus_capture_profile=true;
 #endif

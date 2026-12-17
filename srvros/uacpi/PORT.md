@@ -540,6 +540,84 @@ Cancellation has no supplied failure clock and is explicitly marked unknown.
 Original deadlines, poll caps, last-good data, poison and ownership remain
 unchanged. No retry, IRQ enabling, extra EC/SMBus access or reset is introduced.
 
+## MacBookAir7,1 isolated battery diagnostics
+
+Build from the matched SrvrOS checkout with
+`tools/host-env.sh make -j2 acpi-air71-battery-kernel test-air71-battery-profile`.
+The dedicated `SRVROS_BATTERY_AIR71` adapter requires the Air7,1 GPU
+subsystem and passive resource gate, all eight SSDTs including its
+Cpu0Ist fingerprint, and the existing runtime memory and event checks.
+The DSDT and query methods match Air7,2. The bounded owner requires
+parked storage, automatic return and no mounted Home or active image.
+The separate short SMBus capture excludes files, transitions and Home.
+No firmware changes or additional I/O permissions are required.
+
+The guest starts automatically with `--air71-battery-capture` on the
+matching laptop-probe stage. It has no interactive steps. Keep AC
+connected. A complete diagnostic requires five samples, restored event
+sources, clean worker teardown and saved logs. Native accuracy and
+continuous monitoring are unverified. The normal kernel and both
+other Air adapters retain their existing policies.
+
+Use `--air71-battery-smbus` for the parked event diagnostic. Query 0x10
+uses the serialized host helper with the existing idle and alarm checks.
+Only a confirmed alarm permits zero acknowledgement to SSTS. No AML
+_Q10 dispatch or additional AML permissions. Require a natural event and
+fresh generation >=3 within 30 seconds, clean retirement and saved proof.
+Test with `acpi-air71-battery-vm-kernel` and
+`tools/battery_native_smbus_smoke.py --air71 --case alarm-other`.
+
+The separate `--air71-battery-transitions` recipe uses the same parked
+owner and serialized host-event service for a guided AC, battery, AC
+test. Follow the console prompts with USB connected. Each phase needs
+three consecutive fresh coherent readings within 120 seconds. Discharge
+requires negative current. The longer recipe caps events at 4096 and
+retains aggregate counts. Files and mounted Home remain excluded. Test
+using `tools/battery_native_smbus_smoke.py --air71 --transitions`
+with the Air7,1 VM kernel.
+
+### Air7,1 continuous Home capture
+
+Use `--air71-battery-home-desktop` for the three-minute idle Home
+capture. The bounded Air7,1 owner requires coherent service sampling,
+the exact mounted workspace hold and the explicit desktop capture.
+The monitor runs with Home and Text, logs event totals every five
+seconds and saves a screenshot before stopping. The capture keeps
+fault reset disabled while mounted. All clients, service and logger
+must retire before the hold can be released. This does not enable
+ordinary startup, file studies, desktop AC phases or charger control.
+
+Build `acpi-air71-battery-kernel acpi-air71-battery-vm-kernel` and test
+with `tools/battery_home_desktop_capture_smoke.py --air71`. Also check
+`--case profile-refusal`, `--case query-refusal` and `--case uncertain-ack`.
+The last case must halt without releasing or unmounting the workspace.
+
+### Air7,1 guided Home AC capture
+
+Use `--air71-battery-home-transitions` for a separate guided session
+on the mounted workspace. The idle and transition owners are mutually
+exclusive. Only the latter enables the three-phase desktop prompts.
+Each phase requires three stable fresh samples, matching current and
+indicator text, and its own saved screenshot before advancement.
+The existing mounted-fault policy, exact mount hold, 4096-event cap,
+120-second phase deadlines and eight-minute watchdog remain in effect.
+This adds no EC or firmware permissions and no charger control.
+
+Test with `tools/battery_home_desktop_capture_smoke.py --air71 --transitions`,
+including `--case no-transition` for a clean incomplete timeout.
+
+### Air7,1 monitored display session
+
+The v54 owner opens the Home log and display before calling
+`battery_home_display_session_run`. Only this ordinary entry can use
+the Air7,1 bounded AML profile outside the timed Home captures. Each
+entry acquires the workspace hold, runs the continuous service, drains
+and retires it, quiesces logging and releases the hold. The caller
+closes the display before saving the final snapshot. No reset permission
+or charge control is added. The VM adapter accepts a complete BATTEST
+DSDT inside a BTST table to avoid competing with OVMF's DSDT. Exercise
+two entries with `tools/test_intel_gt_early_q35.py --air71-battery-model`
+in the parent tree. Physical acceptance remains machine-specific.
 ### Air6,1 Home with display-owned logging
 
 The matched SrvrOS `air61-services` target calls
