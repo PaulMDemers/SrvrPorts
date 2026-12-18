@@ -664,7 +664,7 @@ deadlines are unchanged. Other native profiles retain their prior pacing.
 
 The synthetic Air6,1 Home model exercises this path with its own logger.
 Run the host checks above plus `make test-sbs test-ec-smbus test-ec-transport
-test-acpi-worker test-ec-query-budget`. Build `build/initramfs.tar` and
+test-acpi-worker test-ec-query-budget`. Build `build/srvros-x86_64.iso` (for the ISO tree and initramfs) and
 `acpi-air61-battery-vm-kernel`, then run
 `python3 tools/battery_home_desktop_smoke.py --boot-session --air61 --services --audio --automatic --workspace-table gpt`.
 Check `battery-home-waits` at retirement. Counts describe accepted timeout
