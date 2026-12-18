@@ -60,6 +60,9 @@ static struct {
     uacpi_handle irq_context;
     struct ec_transport transport;
     struct sbs_sampler sampler;
+    struct {
+        uint64_t waits, fallback, max_us, total_us;
+    } sample_pacing;
     struct ec_query_budget budget;
     struct battery_event_accounting events;
     uint64_t smbus_invalid_through;
@@ -1033,6 +1036,66 @@ static void query_work(void *ctx) {
     }
     irq_restore(flags);
 }
+static bool cooperative_sample(void) {
+    /* The Air6,1 synthetic Home fixture has its own log instead of the
+     * Haswell broker's outer log. Native platforms never set this model bit. */
+    return runtime.service_mode && runtime.platform.query_policy==BATTERY_QUERY_AIR61 &&
+        (outer_home_log || (desktop_session && runtime.platform.model_smbus_queries));
+}
+static bool sample_tick_due(void *arg) {
+    return timer_ticks()>=*(const uint64_t *)arg;
+}
+
+/* Only the sample worker owns this queue. Keep the EC lease and the
+ * serialized work item while allowing another thread to use this tick.
+ * Never park with a byte in flight. If a controller stays busy, retain
+ * tick backoff rather than spinning up to its transport poll limit. */
+static void sample_pace(unsigned polls,unsigned *last) {
+    if(!cooperative_sample()) {
+        pace(polls);
+        return;
+    }
+    if(runtime.sampler.transaction.pending) {
+        /* A new byte starts at poll zero. Count retries of this byte only,
+         * not progress through several short transfers in one word. */
+        unsigned retries=runtime.transport.polls;
+        if(retries && !(retries%16)) {
+            runtime.sample_pacing.fallback++;
+            timer_wait_ticks(1);
+            *last=polls;
+        } else timer_delay_us(20);
+        return;
+    }
+    if(polls-*last<16) {
+        timer_delay_us(20);
+        return;
+    }
+    *last=polls;
+    struct scheduler_wait_queue delay={0};
+    uint64_t start=timer_monotonic_us(),due=timer_ticks()+1;
+    if(!due || !scheduler_wait_timeout(&delay,sample_tick_due,&due,due)) {
+        runtime.sample_pacing.fallback++;
+        if(!due || !sample_tick_due(&due))timer_wait_ticks(1);
+        return;
+    }
+    uint64_t end=timer_monotonic_us();
+    runtime.sample_pacing.waits++;
+    if(end>=start) {
+        runtime.sample_pacing.total_us+=end-start;
+        if(end-start>runtime.sample_pacing.max_us)runtime.sample_pacing.max_us=end-start;
+    }
+}
+
+static int sample_read_words(void) {
+    int result=0;
+    unsigned last_wait=0;
+    for(unsigned polls=1;!result;polls++) {
+        result=sbs_sample_poll(&runtime.sampler,timer_monotonic_us());
+        if(!result)sample_pace(polls,&last_wait);
+    }
+    return result;
+}
+
 static void sample_work(void *ctx) {
     (void)ctx;runtime.ok=false;
     if(!worker_context()||runtime.lease)unsafe("sample ownership");
@@ -1047,7 +1110,7 @@ static void sample_work(void *ctx) {
     runtime.ac_present=(state&2)!=0;runtime.ac_sampled_us=timer_monotonic_us();
     runtime.lease=true;
     bool begun=sbs_sample_begin(&runtime.sampler,&runtime.transport,0x20,timer_monotonic_us());int result=0;
-    for(unsigned polls=1;begun&&!result;polls++){result=sbs_sample_poll(&runtime.sampler,timer_monotonic_us());if(!result)pace(polls);}
+    if(begun)result=sample_read_words();
     if(!begun || result!=1)protocol_failure(BATTERY_PROTOCOL_SAMPLE,begun,result,NULL);
     runtime.lease=false;
     runtime.ok=begun&&result==1&&sbs_sample_fresh(&runtime.sampler,timer_monotonic_us(),1000000)&&
@@ -1339,6 +1402,10 @@ static void service_main(void *arg) {
     /* Force the study through post-close scheduling while unrelated I/O is owned. */
     if(query_failed)scheduler_yield();
     protocol_failure_report("retired",service.cache.value.epoch);
+    if(cooperative_sample())
+        console_printf("battery-home-waits: waits=%u fallback=%u total_us=%u max_us=%u\n",
+            runtime.sample_pacing.waits,runtime.sample_pacing.fallback,
+            runtime.sample_pacing.total_us,runtime.sample_pacing.max_us);
     if(outer_home_log)
         console_printf("battery-home-poll: extended=%u refreshes=%u ac_changes=%u bad_samples=%u\n",
             extended,refreshes,ac_changes,bad_samples);
