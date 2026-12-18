@@ -650,3 +650,23 @@ in the matched SrvrOS checkout. The Home exit record includes the
 number of extended intervals, alarm refreshes and cache rejection causes.
 A VM with a different chipset exercises refusal. Verify real polling
 and power-source transitions on the matched Air6,1.
+
+### Air6,1 cooperative Smart Battery polling
+
+During display-owned Home on the qualified Air6,1, the ACPI worker
+keeps its controller lease and serial work item while sleeping until
+the next scheduler tick. After 16 sampler polls the next byte boundary
+is eligible. Short delays remain 20 µs. If a byte itself needs 16 polls,
+or the scheduler refuses the wait, the tick backoff remains available.
+The worker never requests a scheduler sleep with an EC byte in flight.
+AC bracketing, SCI queries, host events, sample validity and existing
+deadlines are unchanged. Other native profiles retain their prior pacing.
+
+The synthetic Air6,1 Home model exercises this path with its own logger.
+Run the host checks above plus `make test-sbs test-ec-smbus test-ec-transport
+test-acpi-worker test-ec-query-budget`. Build `build/initramfs.tar` and
+`acpi-air61-battery-vm-kernel`, then run
+`python3 tools/battery_home_desktop_smoke.py --boot-session --air61 --services --audio --automatic --workspace-table gpt`.
+Check `battery-home-waits` at retirement. Counts describe accepted timeout
+waits and fallback attempts. Durations include time waiting to run after
+the deadline. Compare presentation stalls and battery freshness on hardware.
