@@ -678,3 +678,14 @@ with a one-based index, monotonic start and end in microseconds, and
 a pending flag. A refused wait can finish without a halt if its tick
 has elapsed. Times include interrupts. Check dropped counts before
 interpreting absence of overlap. This is observation only.
+
+For the same Home profiles, retirement also prints `battery-batches`
+and up to 160 `battery-batch: v1` rows. Each row gives a one-based
+index, queued time, first transfer start, last check time, read count,
+SMBus dispatch count, AML dispatch count, cumulative read, SMBus and
+AML phase durations, and the number of tick backoffs inside the batch.
+Times are monotonic microseconds. Phase boundaries reuse the SCI
+observer and include dispatch overhead, interruptions and any waits.
+A requeued worker begins another batch. No method identifiers, event
+payloads or extra controller accesses are needed. The automatic VM
+check above validates two service lifetimes.
