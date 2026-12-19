@@ -63,6 +63,7 @@ static struct {
     struct {
         uint64_t waits, fallback, pending, max_us, total_us;
     } sample_pacing;
+    uint64_t query_batches,pace_ticks;
     struct ec_query_budget budget;
     struct battery_event_accounting events;
     uint64_t smbus_invalid_through;
@@ -411,7 +412,12 @@ static bool startup_begin(unsigned kind,uint64_t argument) {
 static void startup_end(unsigned kind,bool sampled) {
     if(sampled)battery_startup_end(&runtime.startup[kind],timer_monotonic_us());
 }
-static void pace(unsigned polls){if(!(polls%16))timer_wait_ticks(1);else timer_delay_us(20);}
+static void pace(unsigned polls) {
+    if(!(polls%16)) {
+        runtime.pace_ticks++;
+        timer_wait_ticks(1);
+    } else timer_delay_us(20);
+}
 uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out){*out=runtime.platform.rsdp;return UACPI_STATUS_OK;}
 void *uacpi_kernel_map(uacpi_phys_addr a,uacpi_size n){void *p=runtime.engaged?battery_platform_map(a,n):NULL;if(!p){runtime.denied++;console_printf("battery: denied map address=%x bytes=%u\n",a,(uint64_t)n);}return p?p:UACPI_MAP_FAILED;}
 void uacpi_kernel_unmap(void *p,uacpi_size n){(void)p;(void)n;}
@@ -964,21 +970,59 @@ static void smbus_query_work(void) {
         (uint64_t)event.alarm,(uint64_t)event.address,(uint64_t)event.data,
         (uint64_t)event.acknowledged,(uint64_t)(event.alarm&&event.recognized));
 }
+/* Reuse the SCI observer's monotonic phase edges. Only the serialized
+ * worker updates these rows. Requeue starts a separate interval and
+ * the runtime counter bounds reads after a service restart. */
+static bool cooperative_sample(void);
+enum { QUERY_BATCH_LIMIT=160 };
+static struct query_batch {
+    uint64_t queued,start,end,reads,events,methods,read_us,event_us,method_us,ticks;
+} query_batches[QUERY_BATCH_LIMIT];
+
+static void query_step(struct query_batch *b,uint64_t start,uint64_t dispatched,
+                       uint64_t end,bool event,bool method) {
+    b->reads++;
+    b->read_us+=dispatched-start;
+    if(event) { b->events++; b->event_us+=end-dispatched; }
+    else if(method) { b->methods++; b->method_us+=end-dispatched; }
+    b->end=end;
+}
+static void query_record(struct query_batch *b) {
+    uint64_t i=runtime.query_batches++;
+    b->ticks=runtime.pace_ticks-b->ticks;
+    if(i<QUERY_BATCH_LIMIT)query_batches[i]=*b;
+}
+static void query_report(void) {
+    uint64_t total=runtime.query_batches;
+    uint64_t n=total<QUERY_BATCH_LIMIT?total:QUERY_BATCH_LIMIT;
+    console_printf("battery-batches: retained=%u dropped=%u\n",n,total-n);
+    for(uint64_t i=0;i<n;i++) {
+        const struct query_batch *b=&query_batches[i];
+        console_printf("battery-batch: v1 %u %u %u %u %u %u %u %u %u %u %u\n",
+            i+1,b->queued,b->start,b->end,b->reads,b->events,b->methods,
+            b->read_us,b->event_us,b->method_us,b->ticks);
+    }
+}
 static void query_work(void *ctx) {
     (void)ctx;
     if(!worker_context()||runtime.lease)unsafe("query ownership");
     if(runtime.stopping){
         uint64_t f=irq_save();runtime.query_scheduled=false;query_phase(SCI_QUERY_IDLE);irq_restore(f);return;
     }
+    bool observe=cooperative_sample();
+    struct query_batch batch={.queued=runtime.query_observer.phase_us,.ticks=runtime.pace_ticks};
     for(unsigned i=0;i<8;i++) {
         if(!ec_query_budget_take(&runtime.budget,timer_monotonic_us()))unsafe("query limit");
         uint8_t code=0;
         if(query_tracking())runtime.query_receipt.transfer_done=false;
         query_phase(SCI_QUERY_TRANSFER);
+        uint64_t read_start=runtime.query_observer.phase_us;
+        if(!i)batch.start=read_start;
         if(!transfer(false,0,&code,true))unsafe("query transport");
         uint64_t observed_flags=irq_save();
         runtime.query_observer.code=code;runtime.query_observer.code_valid=true;
         query_phase(code?SCI_QUERY_AML:SCI_QUERY_CHECK);irq_restore(observed_flags);
+        uint64_t dispatched=runtime.query_observer.phase_us;
         unsigned policy=runtime.platform.query_policy;
         if(query_study && !policy)policy=BATTERY_QUERY_MODEL;
         enum battery_query_class query_class=battery_query_classify(policy,code);
@@ -1019,9 +1063,11 @@ static void query_work(void *ctx) {
             if(result||runtime.errors||runtime.denied)unsafe("query AML");runtime.queries++;
         }
         query_phase(SCI_QUERY_CHECK);
+        if(observe)query_step(&batch,read_start,dispatched,runtime.query_observer.phase_us,host_event,code!=0);
         if(!ec_query_budget_check(&runtime.budget,timer_monotonic_us()))unsafe("query deadline");
         if(!(runtime.platform.io.status(runtime.platform.io.context)&32))break;
     }
+    if(observe)query_record(&batch);
     uint64_t flags=irq_save();
     if(runtime.stopping){runtime.query_scheduled=false;query_phase(SCI_QUERY_IDLE);irq_restore(flags);return;}
     if(runtime.platform.io.status(runtime.platform.io.context)&32) {
@@ -1427,6 +1473,7 @@ static void service_main(void *arg) {
     if(query_failed)scheduler_yield();
     protocol_failure_report("retired",service.cache.value.epoch);
     if(cooperative_sample()) {
+        query_report();
         report_backoffs();
         console_printf("battery-home-waits: waits=%u fallback=%u total_us=%u max_us=%u\n",
             runtime.sample_pacing.waits,runtime.sample_pacing.fallback,
