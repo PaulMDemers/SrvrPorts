@@ -587,3 +587,11 @@ test-acpi-worker test-ec-query-budget`. Build `build/srvros-x86_64.iso` (for the
 Check `battery-home-waits` at retirement. Counts describe accepted timeout
 waits and fallback attempts. Durations include time waiting to run after
 the deadline. Compare presentation stalls and battery freshness on hardware.
+
+The retirement summary `battery-backoffs` splits tick backoff while
+an EC byte is pending from a refused scheduler wait (including tick
+wrap). `battery-backoff: v1` lists the first 160 intervals in order
+with a one-based index, monotonic start and end in microseconds, and
+a pending flag. A refused wait can finish without a halt if its tick
+has elapsed. Times include interrupts. Check dropped counts before
+interpreting absence of overlap. This is observation only.
