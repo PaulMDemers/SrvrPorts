@@ -62,7 +62,7 @@ static struct {
     struct ec_transport transport;
     struct sbs_sampler sampler;
     struct {
-        uint64_t waits, fallback, max_us, total_us;
+        uint64_t waits, fallback, pending, max_us, total_us;
     } sample_pacing;
     struct ec_query_budget budget;
     struct battery_event_accounting events;
@@ -1079,6 +1079,32 @@ static bool sample_tick_due(void *arg) {
     return timer_ticks()>=*(const uint64_t *)arg;
 }
 
+/* Sample-worker owned until service retirement. Keep a bounded prefix
+ * outside the runtime initializer. The per-lifetime counter gates reads. */
+enum { SAMPLE_BACKOFF_LIMIT=160 };
+static struct sample_backoff {
+    uint64_t start,end,pending;
+} sample_backoffs[SAMPLE_BACKOFF_LIMIT];
+
+static void sample_backoff(uint64_t start,bool pending,bool halt) {
+    uint64_t i=runtime.sample_pacing.fallback++;
+    if(pending)runtime.sample_pacing.pending++;
+    if(halt)timer_wait_ticks(1);
+    if(i<SAMPLE_BACKOFF_LIMIT)
+        sample_backoffs[i]=(struct sample_backoff){start,timer_monotonic_us(),pending};
+}
+
+static void report_backoffs(void) {
+    uint64_t count=runtime.sample_pacing.fallback;
+    uint64_t n=count<SAMPLE_BACKOFF_LIMIT?count:SAMPLE_BACKOFF_LIMIT;
+    console_printf("battery-backoffs: pending=%u refused=%u retained=%u dropped=%u\n",
+        runtime.sample_pacing.pending,count-runtime.sample_pacing.pending,n,count-n);
+    for(uint64_t i=0;i<n;i++) {
+        const struct sample_backoff *r=&sample_backoffs[i];
+        console_printf("battery-backoff: v1 %u %u %u %u\n",i+1,r->start,r->end,r->pending);
+    }
+}
+
 /* Only the sample worker owns this queue. Keep the EC lease and the
  * serialized work item while allowing another thread to use this tick.
  * Never park with a byte in flight. If a controller stays busy, retain
@@ -1093,8 +1119,7 @@ static void sample_pace(unsigned polls,unsigned *last) {
          * not progress through several short transfers in one word. */
         unsigned retries=runtime.transport.polls;
         if(retries && !(retries%16)) {
-            runtime.sample_pacing.fallback++;
-            timer_wait_ticks(1);
+            sample_backoff(timer_monotonic_us(),true,true);
             *last=polls;
         } else timer_delay_us(20);
         return;
@@ -1107,8 +1132,7 @@ static void sample_pace(unsigned polls,unsigned *last) {
     struct scheduler_wait_queue delay={0};
     uint64_t start=timer_monotonic_us(),due=timer_ticks()+1;
     if(!due || !scheduler_wait_timeout(&delay,sample_tick_due,&due,due)) {
-        runtime.sample_pacing.fallback++;
-        if(!due || !sample_tick_due(&due))timer_wait_ticks(1);
+        sample_backoff(start,false,!due || !sample_tick_due(&due));
         return;
     }
     uint64_t end=timer_monotonic_us();
@@ -1442,10 +1466,12 @@ static void service_main(void *arg) {
     /* Force the study through post-close scheduling while unrelated I/O is owned. */
     if(query_failed)scheduler_yield();
     protocol_failure_report("retired",service.cache.value.epoch);
-    if(cooperative_sample())
+    if(cooperative_sample()) {
+        report_backoffs();
         console_printf("battery-home-waits: waits=%u fallback=%u total_us=%u max_us=%u\n",
             runtime.sample_pacing.waits,runtime.sample_pacing.fallback,
             runtime.sample_pacing.total_us,runtime.sample_pacing.max_us);
+    }
     if(outer_home_log)
         console_printf("battery-home-poll: extended=%u refreshes=%u ac_changes=%u bad_samples=%u\n",
             extended,refreshes,ac_changes,bad_samples);
