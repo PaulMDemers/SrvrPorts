@@ -60,6 +60,10 @@ static struct {
     uacpi_handle irq_context;
     struct ec_transport transport;
     struct sbs_sampler sampler;
+    struct {
+        uint64_t waits, fallback, pending, max_us, total_us;
+    } sample_pacing;
+    uint64_t query_batches,pace_ticks;
     struct ec_query_budget budget;
     struct battery_event_accounting events;
     uint64_t smbus_invalid_through;
@@ -408,7 +412,12 @@ static bool startup_begin(unsigned kind,uint64_t argument) {
 static void startup_end(unsigned kind,bool sampled) {
     if(sampled)battery_startup_end(&runtime.startup[kind],timer_monotonic_us());
 }
-static void pace(unsigned polls){if(!(polls%16))timer_wait_ticks(1);else timer_delay_us(20);}
+static void pace(unsigned polls) {
+    if(!(polls%16)) {
+        runtime.pace_ticks++;
+        timer_wait_ticks(1);
+    } else timer_delay_us(20);
+}
 uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out){*out=runtime.platform.rsdp;return UACPI_STATUS_OK;}
 void *uacpi_kernel_map(uacpi_phys_addr a,uacpi_size n){void *p=runtime.engaged?battery_platform_map(a,n):NULL;if(!p){runtime.denied++;console_printf("battery: denied map address=%x bytes=%u\n",a,(uint64_t)n);}return p?p:UACPI_MAP_FAILED;}
 void uacpi_kernel_unmap(void *p,uacpi_size n){(void)p;(void)n;}
@@ -961,21 +970,59 @@ static void smbus_query_work(void) {
         (uint64_t)event.alarm,(uint64_t)event.address,(uint64_t)event.data,
         (uint64_t)event.acknowledged,(uint64_t)(event.alarm&&event.recognized));
 }
+/* Reuse the SCI observer's monotonic phase edges. Only the serialized
+ * worker updates these rows. Requeue starts a separate interval and
+ * the runtime counter bounds reads after a service restart. */
+static bool cooperative_sample(void);
+enum { QUERY_BATCH_LIMIT=160 };
+static struct query_batch {
+    uint64_t queued,start,end,reads,events,methods,read_us,event_us,method_us,ticks;
+} query_batches[QUERY_BATCH_LIMIT];
+
+static void query_step(struct query_batch *b,uint64_t start,uint64_t dispatched,
+                       uint64_t end,bool event,bool method) {
+    b->reads++;
+    b->read_us+=dispatched-start;
+    if(event) { b->events++; b->event_us+=end-dispatched; }
+    else if(method) { b->methods++; b->method_us+=end-dispatched; }
+    b->end=end;
+}
+static void query_record(struct query_batch *b) {
+    uint64_t i=runtime.query_batches++;
+    b->ticks=runtime.pace_ticks-b->ticks;
+    if(i<QUERY_BATCH_LIMIT)query_batches[i]=*b;
+}
+static void query_report(void) {
+    uint64_t total=runtime.query_batches;
+    uint64_t n=total<QUERY_BATCH_LIMIT?total:QUERY_BATCH_LIMIT;
+    console_printf("battery-batches: retained=%u dropped=%u\n",n,total-n);
+    for(uint64_t i=0;i<n;i++) {
+        const struct query_batch *b=&query_batches[i];
+        console_printf("battery-batch: v1 %u %u %u %u %u %u %u %u %u %u %u\n",
+            i+1,b->queued,b->start,b->end,b->reads,b->events,b->methods,
+            b->read_us,b->event_us,b->method_us,b->ticks);
+    }
+}
 static void query_work(void *ctx) {
     (void)ctx;
     if(!worker_context()||runtime.lease)unsafe("query ownership");
     if(runtime.stopping){
         uint64_t f=irq_save();runtime.query_scheduled=false;query_phase(SCI_QUERY_IDLE);irq_restore(f);return;
     }
+    bool observe=cooperative_sample();
+    struct query_batch batch={.queued=runtime.query_observer.phase_us,.ticks=runtime.pace_ticks};
     for(unsigned i=0;i<8;i++) {
         if(!ec_query_budget_take(&runtime.budget,timer_monotonic_us()))unsafe("query limit");
         uint8_t code=0;
         if(query_tracking())runtime.query_receipt.transfer_done=false;
         query_phase(SCI_QUERY_TRANSFER);
+        uint64_t read_start=runtime.query_observer.phase_us;
+        if(!i)batch.start=read_start;
         if(!transfer(false,0,&code,true))unsafe("query transport");
         uint64_t observed_flags=irq_save();
         runtime.query_observer.code=code;runtime.query_observer.code_valid=true;
         query_phase(code?SCI_QUERY_AML:SCI_QUERY_CHECK);irq_restore(observed_flags);
+        uint64_t dispatched=runtime.query_observer.phase_us;
         unsigned policy=runtime.platform.query_policy;
         if(query_study && !policy)policy=BATTERY_QUERY_MODEL;
         enum battery_query_class query_class=battery_query_classify(policy,code);
@@ -1016,9 +1063,11 @@ static void query_work(void *ctx) {
             if(result||runtime.errors||runtime.denied)unsafe("query AML");runtime.queries++;
         }
         query_phase(SCI_QUERY_CHECK);
+        if(observe)query_step(&batch,read_start,dispatched,runtime.query_observer.phase_us,host_event,code!=0);
         if(!ec_query_budget_check(&runtime.budget,timer_monotonic_us()))unsafe("query deadline");
         if(!(runtime.platform.io.status(runtime.platform.io.context)&32))break;
     }
+    if(observe)query_record(&batch);
     uint64_t flags=irq_save();
     if(runtime.stopping){runtime.query_scheduled=false;query_phase(SCI_QUERY_IDLE);irq_restore(flags);return;}
     if(runtime.platform.io.status(runtime.platform.io.context)&32) {
@@ -1033,6 +1082,90 @@ static void query_work(void *ctx) {
     }
     irq_restore(flags);
 }
+static bool cooperative_sample(void) {
+    /* The Air6,1 synthetic Home fixture has its own log instead of the
+     * Haswell broker's outer log. Native platforms never set this model bit. */
+    return runtime.service_mode && runtime.platform.query_policy==BATTERY_QUERY_AIR61 &&
+        (outer_home_log || (desktop_session && runtime.platform.model_smbus_queries));
+}
+static bool sample_tick_due(void *arg) {
+    return timer_ticks()>=*(const uint64_t *)arg;
+}
+
+/* Sample-worker owned until service retirement. Keep a bounded prefix
+ * outside the runtime initializer. The per-lifetime counter gates reads. */
+enum { SAMPLE_BACKOFF_LIMIT=160 };
+static struct sample_backoff {
+    uint64_t start,end,pending;
+} sample_backoffs[SAMPLE_BACKOFF_LIMIT];
+
+static void sample_backoff(uint64_t start,bool pending,bool halt) {
+    uint64_t i=runtime.sample_pacing.fallback++;
+    if(pending)runtime.sample_pacing.pending++;
+    if(halt)timer_wait_ticks(1);
+    if(i<SAMPLE_BACKOFF_LIMIT)
+        sample_backoffs[i]=(struct sample_backoff){start,timer_monotonic_us(),pending};
+}
+
+static void report_backoffs(void) {
+    uint64_t count=runtime.sample_pacing.fallback;
+    uint64_t n=count<SAMPLE_BACKOFF_LIMIT?count:SAMPLE_BACKOFF_LIMIT;
+    console_printf("battery-backoffs: pending=%u refused=%u retained=%u dropped=%u\n",
+        runtime.sample_pacing.pending,count-runtime.sample_pacing.pending,n,count-n);
+    for(uint64_t i=0;i<n;i++) {
+        const struct sample_backoff *r=&sample_backoffs[i];
+        console_printf("battery-backoff: v1 %u %u %u %u\n",i+1,r->start,r->end,r->pending);
+    }
+}
+
+/* Only the sample worker owns this queue. Keep the EC lease and the
+ * serialized work item while allowing another thread to use this tick.
+ * Never park with a byte in flight. If a controller stays busy, retain
+ * tick backoff rather than spinning up to its transport poll limit. */
+static void sample_pace(unsigned polls,unsigned *last) {
+    if(!cooperative_sample()) {
+        pace(polls);
+        return;
+    }
+    if(runtime.sampler.transaction.pending) {
+        /* A new byte starts at poll zero. Count retries of this byte only,
+         * not progress through several short transfers in one word. */
+        unsigned retries=runtime.transport.polls;
+        if(retries && !(retries%16)) {
+            sample_backoff(timer_monotonic_us(),true,true);
+            *last=polls;
+        } else timer_delay_us(20);
+        return;
+    }
+    if(polls-*last<16) {
+        timer_delay_us(20);
+        return;
+    }
+    *last=polls;
+    struct scheduler_wait_queue delay={0};
+    uint64_t start=timer_monotonic_us(),due=timer_ticks()+1;
+    if(!due || !scheduler_wait_timeout(&delay,sample_tick_due,&due,due)) {
+        sample_backoff(start,false,!due || !sample_tick_due(&due));
+        return;
+    }
+    uint64_t end=timer_monotonic_us();
+    runtime.sample_pacing.waits++;
+    if(end>=start) {
+        runtime.sample_pacing.total_us+=end-start;
+        if(end-start>runtime.sample_pacing.max_us)runtime.sample_pacing.max_us=end-start;
+    }
+}
+
+static int sample_read_words(void) {
+    int result=0;
+    unsigned last_wait=0;
+    for(unsigned polls=1;!result;polls++) {
+        result=sbs_sample_poll(&runtime.sampler,timer_monotonic_us());
+        if(!result)sample_pace(polls,&last_wait);
+    }
+    return result;
+}
+
 static void sample_work(void *ctx) {
     (void)ctx;runtime.ok=false;
     if(!worker_context()||runtime.lease)unsafe("sample ownership");
@@ -1047,7 +1180,7 @@ static void sample_work(void *ctx) {
     runtime.ac_present=(state&2)!=0;runtime.ac_sampled_us=timer_monotonic_us();
     runtime.lease=true;
     bool begun=sbs_sample_begin(&runtime.sampler,&runtime.transport,0x20,timer_monotonic_us());int result=0;
-    for(unsigned polls=1;begun&&!result;polls++){result=sbs_sample_poll(&runtime.sampler,timer_monotonic_us());if(!result)pace(polls);}
+    if(begun)result=sample_read_words();
     if(!begun || result!=1)protocol_failure(BATTERY_PROTOCOL_SAMPLE,begun,result,NULL);
     runtime.lease=false;
     runtime.ok=begun&&result==1&&sbs_sample_fresh(&runtime.sampler,timer_monotonic_us(),1000000)&&
@@ -1339,6 +1472,13 @@ static void service_main(void *arg) {
     /* Force the study through post-close scheduling while unrelated I/O is owned. */
     if(query_failed)scheduler_yield();
     protocol_failure_report("retired",service.cache.value.epoch);
+    if(cooperative_sample()) {
+        query_report();
+        report_backoffs();
+        console_printf("battery-home-waits: waits=%u fallback=%u total_us=%u max_us=%u\n",
+            runtime.sample_pacing.waits,runtime.sample_pacing.fallback,
+            runtime.sample_pacing.total_us,runtime.sample_pacing.max_us);
+    }
     if(outer_home_log)
         console_printf("battery-home-poll: extended=%u refreshes=%u ac_changes=%u bad_samples=%u\n",
             extended,refreshes,ac_changes,bad_samples);

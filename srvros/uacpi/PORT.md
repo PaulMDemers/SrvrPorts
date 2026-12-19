@@ -567,3 +567,42 @@ in the matched SrvrOS checkout. The Home exit record includes the
 number of extended intervals, alarm refreshes and cache rejection causes.
 A VM with a different chipset exercises refusal. Verify real polling
 and power-source transitions on the matched Air6,1.
+
+### Air6,1 cooperative Smart Battery polling
+
+During display-owned Home on the qualified Air6,1, the ACPI worker
+keeps its controller lease and serial work item while sleeping until
+the next scheduler tick. After 16 sampler polls the next byte boundary
+is eligible. Short delays remain 20 µs. If a byte itself needs 16 polls,
+or the scheduler refuses the wait, the tick backoff remains available.
+The worker never requests a scheduler sleep with an EC byte in flight.
+AC bracketing, SCI queries, host events, sample validity and existing
+deadlines are unchanged. Other native profiles retain their prior pacing.
+
+The synthetic Air6,1 Home model exercises this path with its own logger.
+Run the host checks above plus `make test-sbs test-ec-smbus test-ec-transport
+test-acpi-worker test-ec-query-budget`. Build `build/srvros-x86_64.iso` (for the ISO tree and initramfs) and
+`acpi-air61-battery-vm-kernel`, then run
+`python3 tools/battery_home_desktop_smoke.py --boot-session --air61 --services --audio --automatic --workspace-table gpt`.
+Check `battery-home-waits` at retirement. Counts describe accepted timeout
+waits and fallback attempts. Durations include time waiting to run after
+the deadline. Compare presentation stalls and battery freshness on hardware.
+
+The retirement summary `battery-backoffs` splits tick backoff while
+an EC byte is pending from a refused scheduler wait (including tick
+wrap). `battery-backoff: v1` lists the first 160 intervals in order
+with a one-based index, monotonic start and end in microseconds, and
+a pending flag. A refused wait can finish without a halt if its tick
+has elapsed. Times include interrupts. Check dropped counts before
+interpreting absence of overlap. This is observation only.
+
+For the same Home profiles, retirement also prints `battery-batches`
+and up to 160 `battery-batch: v1` rows. Each row gives a one-based
+index, queued time, first transfer start, last check time, read count,
+SMBus dispatch count, AML dispatch count, cumulative read, SMBus and
+AML phase durations, and the number of tick backoffs inside the batch.
+Times are monotonic microseconds. Phase boundaries reuse the SCI
+observer and include dispatch overhead, interruptions and any waits.
+A requeued worker begins another batch. No method identifiers, event
+payloads or extra controller accesses are needed. The automatic VM
+check above validates two service lifetimes.
