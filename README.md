@@ -6,7 +6,29 @@ that will be brought up on srvros through the POSIX-compat layer.
 Start with [AGENTS.md](AGENTS.md), the [port development guide](docs/development.md)
 and the [port adaptation skill](.agents/skills/srvrports-adaptation/SKILL.md).
 
+## Self-hosted development
+
+The live image includes the [compiler](srvros/tinycc/PORT.md),
+[archive tools](srvros/ar/PORT.md), [GNU Make](srvros/gmake/PORT.md)
+and [ELF utilities](srvros/elftools/PORT.md). Source-only developer
+volumes are prepared by tools/devkit/stage.py in the matched OS tree.
+The optional [Git HTTPS profile](srvros/git/PORT.md#optional-smart-https-client)
+uses Git 2.56.1, [Mbed TLS](srvros/mbedtls/PORT.md) and [libcurl](srvros/curl/PORT.md)
+with optional repository-specific credentials.
+The base volumes include [Git](srvros/git/PORT.md), [Nano](srvros/nano/PORT.md),
+[Python](srvros/python3/PORT.md), [Dash](srvros/dash/PORT.md),
+[Perl](srvros/perl/PORT.md), build generators and a separate
+[GCC profile](srvros/gcc/PORT.md) with optional
+[uClibc++](srvros/uclibcxx/PORT.md). [GDB](srvros/gdb/PORT.md) supports
+local ELF inspection. [CMake](srvros/cmake/PORT.md) and
+[Ninja](srvros/ninja/PORT.md) use the C++ tools. [Meson](srvros/meson/PORT.md)
+uses CPython and [Samurai](srvros/samurai/PORT.md). Check each port for the
+tested scope.
+
 ## Upstream Source
+
+- `upstream/limine`, `upstream/picoefi` and `upstream/nasm`: [Limine BIOS and UEFI source builds](srvros/limine/PORT.md) for the self-hosting CD.
+- `upstream/tinycc`: TinyCC 0.9.27 release archive for the [native C compiler](srvros/tinycc/PORT.md).
 
 - `upstream/patch`: GNU Patch 2.8.1 release snapshot; see [port contract](srvros/patch/PORT.md).
 - `upstream/grep`: GNU Grep 3.12 release snapshot. See the [bounded ggrep port](srvros/grep/PORT.md).

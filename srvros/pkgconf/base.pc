@@ -1,0 +1,6 @@
+prefix=/demo
+Name: base
+Description: Small dependency
+Version: 1.2.3
+Libs: -L${prefix}/lib -lbase
+Cflags: -I${prefix}/include

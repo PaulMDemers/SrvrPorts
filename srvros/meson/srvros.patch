@@ -1,0 +1,223 @@
+--- a/mesonbuild/environment.py
++++ b/mesonbuild/environment.py
+@@ -91,7 +91,7 @@
+     return gcovr_exe, lcov_exe, genhtml_exe
+ 
+ def detect_ninja(version='1.5', log=False):
+-    for n in ['ninja', 'ninja-build']:
++    for n in [os.environ.get('NINJA', '/devkit/sdk/bin/samu'), 'ninja', 'ninja-build']:
+         try:
+             p, found = Popen_safe([n, '--version'])[0:2]
+         except (FileNotFoundError, PermissionError):
+@@ -172,7 +172,7 @@
+     if mesonlib.is_windows():
+         trial = detect_windows_arch(compilers)
+     else:
+-        trial = platform.machine().lower()
++        trial = 'x86_64' if sys.platform == 'srvros' else platform.machine().lower()
+     if trial.startswith('i') and trial.endswith('86'):
+         return 'x86'
+     if trial.startswith('arm'):
+@@ -198,7 +198,7 @@
+     if mesonlib.is_windows():
+         trial = detect_windows_arch(compilers)
+     else:
+-        trial = platform.machine().lower()
++        trial = 'x86_64' if sys.platform == 'srvros' else platform.machine().lower()
+     if trial in ('amd64', 'x64'):
+         trial = 'x86_64'
+     if trial == 'x86_64':
+@@ -214,7 +214,7 @@
+     return trial
+ 
+ def detect_system():
+-    system = platform.system().lower()
++    system = 'srvros' if sys.platform == 'srvros' else platform.system().lower()
+     if system.startswith('cygwin'):
+         return 'cygwin'
+     return system
+@@ -273,12 +273,12 @@
+             self.default_c = ['cl', 'cc', 'gcc', 'clang']
+             self.default_cpp = ['cl', 'c++', 'g++', 'clang++']
+         else:
+-            self.default_c = ['cc', 'gcc', 'clang']
++            self.default_c = ['/devkit/sdk/bin/cc'] if sys.platform == 'srvros' else ['cc', 'gcc', 'clang']
+             self.default_cpp = ['c++', 'g++', 'clang++']
+         self.default_objc = ['cc']
+         self.default_objcpp = ['c++']
+         self.default_fortran = ['gfortran', 'g95', 'f95', 'f90', 'f77', 'ifort']
+-        self.default_static_linker = ['ar']
++        self.default_static_linker = ['/fat/bin/ar'] if sys.platform == 'srvros' else ['ar']
+         self.vs_static_linker = ['lib']
+         self.gcc_static_linker = ['gcc-ar']
+         self.clang_static_linker = ['llvm-ar']
+@@ -496,6 +496,9 @@
+                 popen_exceptions[' '.join(compiler + [arg])] = e
+                 continue
+             version = search_version(out)
++            if lang == 'c' and out.startswith('SrvrOS cc (TinyCC '):
++                from .compilers.c import SrvrCCompiler
++                return SrvrCCompiler(compiler, version, is_cross, exe_wrap)
+             if 'Free Software Foundation' in out:
+                 defines = self.get_gnu_compiler_defines(compiler)
+                 if not defines:
+@@ -783,6 +786,8 @@
+         raise EnvironmentException('Unknown static linker "%s"' % ' '.join(linkers))
+ 
+     def detect_ccache(self):
++        if sys.platform == 'srvros':
++            return []
+         try:
+             has_ccache = subprocess.call(['ccache', '--version'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+         except OSError:
+--- a/mesonbuild/mesonlib.py
++++ b/mesonbuild/mesonlib.py
+@@ -19,6 +19,7 @@
+ import time
+ import platform, subprocess, operator, os, shutil, re
+ import collections
++import collections.abc
+ 
+ from glob import glob
+ 
+@@ -73,7 +74,7 @@
+     meson_command = [sys.executable]
+     python_command = [sys.executable, 'runpython']
+ else:
+-    python_command = [sys.executable]
++    python_command = [sys.executable, "-B", "-S"]
+     meson_command = python_command + [detect_meson_py_location()]
+ 
+ # Put this in objects that should not get dumped to pickle files
+@@ -883,7 +884,7 @@
+     # Try one last time and throw if it fails.
+     shutil.rmtree(f)
+ 
+-class OrderedSet(collections.MutableSet):
++class OrderedSet(collections.abc.MutableSet):
+     """A set that preserves the order in which items are added, by first
+     insertion.
+     """
+--- a/mesonbuild/mesonmain.py
++++ b/mesonbuild/mesonmain.py
+@@ -17,11 +17,11 @@
+ import os.path
+ from . import environment, interpreter, mesonlib
+ from . import build
+-from . import mconf, mintro, mtest, rewriter
++from . import mconf, mintro, rewriter
+ import platform
+ from . import mlog, coredata
+ from .mesonlib import MesonException
+-from .wrap import WrapMode, wraptool
++from .wrap import WrapMode
+ 
+ default_warning = '1'
+ 
+@@ -290,6 +290,7 @@
+         cmd_name = args[0]
+         remaining_args = args[1:]
+         if cmd_name == 'test':
++            from . import mtest
+             return mtest.run(remaining_args)
+         elif cmd_name == 'setup':
+             args = remaining_args
+@@ -297,6 +298,7 @@
+         elif cmd_name == 'introspect':
+             return mintro.run(remaining_args)
+         elif cmd_name == 'test':
++            from . import mtest
+             return mtest.run(remaining_args)
+         elif cmd_name == 'rewrite':
+             return rewriter.run(remaining_args)
+@@ -307,6 +309,7 @@
+                 mlog.log(mlog.red('\nError configuring project:'), e)
+                 sys.exit(1)
+         elif cmd_name == 'wrap':
++            from .wrap import wraptool
+             return wraptool.run(remaining_args)
+         elif cmd_name == 'runpython':
+             import runpy
+--- a/mesonbuild/interpreter.py
++++ b/mesonbuild/interpreter.py
+@@ -19,7 +19,7 @@
+ from . import build
+ from . import optinterpreter
+ from . import compilers
+-from .wrap import wrap, WrapMode
++from .wrap import WrapMode
+ from . import mesonlib
+ from .mesonlib import FileMode, Popen_safe, listify, extract_as_list
+ from .dependencies import ExternalProgram
+@@ -1735,6 +1735,7 @@
+         if dirname in self.subprojects:
+             return self.subprojects[dirname]
+         subproject_dir_abs = os.path.join(self.environment.get_source_dir(), self.subproject_dir)
++        from .wrap import wrap
+         r = wrap.Resolver(subproject_dir_abs, self.coredata.wrap_mode)
+         try:
+             resolved = r.resolve(dirname)
+--- a/mesonbuild/backend/ninjabackend.py
++++ b/mesonbuild/backend/ninjabackend.py
+@@ -1723,7 +1723,9 @@
+             compile_only_args=' '.join(compiler.get_compile_only_args())
+         )
+         description = ' description = Compiling %s object $out.\n' % compiler.get_display_language()
+-        if compiler.get_id() == 'msvc':
++        if compiler.get_id() == 'srvros':
++            deps = ''
++        elif compiler.get_id() == 'msvc':
+             deps = ' deps = msvc\n'
+         else:
+             deps = ' deps = gcc\n'
+@@ -1767,7 +1769,9 @@
+             compile_only_args=' '.join(compiler.get_compile_only_args())
+         )
+         description = ' description = Precompiling header %s.\n' % '$in'
+-        if compiler.get_id() == 'msvc':
++        if compiler.get_id() == 'srvros':
++            deps = ''
++        elif compiler.get_id() == 'msvc':
+             deps = ' deps = msvc\n'
+         else:
+             deps = ' deps = gcc\n'
+--- a/mesonbuild/compilers/c.py
++++ b/mesonbuild/compilers/c.py
+@@ -800,6 +800,37 @@
+         return self.compiles('int i;\n', env, extra_args=args)
+ 
+ 
++class SrvrCCompiler(CCompiler):
++    # The SDK driver accepts only its native include/define flags, compile,
++    # link and output arguments. It does not write GCC dependency files.
++    def __init__(self, *args):
++        super().__init__(*args)
++        self.id = 'srvros'
++
++    def get_always_args(self):
++        return []
++
++    def get_pic_args(self):
++        return []
++
++    def get_warn_args(self, level):
++        return []
++
++    def get_no_warn_args(self):
++        return []
++
++    def get_no_optimization_args(self):
++        return []
++
++    def get_buildtype_args(self, buildtype):
++        return []
++
++    def get_buildtype_linker_args(self, buildtype):
++        return []
++
++    def get_dependency_gen_args(self, outtarget, outfile):
++        return []
++
+ class ClangCCompiler(ClangCompiler, CCompiler):
+     def __init__(self, exelist, version, clang_type, is_cross, exe_wrapper=None):
+         CCompiler.__init__(self, exelist, version, is_cross, exe_wrapper)

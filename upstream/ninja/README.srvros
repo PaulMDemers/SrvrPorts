@@ -1,0 +1,10 @@
+Ninja 1.7.2 release archive
+
+Fetched unmodified from the ninja-build project's v1.7.2 tag on 2026-12-21
+https://codeload.github.com/ninja-build/ninja/tar.gz/refs/tags/v1.7.2
+
+SHA-256 computed on import
+2edda0a5421ace3cf428309211270772dd35a91af60c96f93f90df6bc41b16d9  ninja-1.7.2.tar.gz
+
+See COPYING and per-file notices inside the archive. The build recipes,
+SrvrOS adaptations and host checks are under ../../srvros/ninja/.

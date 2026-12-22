@@ -1,0 +1,132 @@
+--- a/Source/kwsys/ProcessUNIX.c
++++ b/Source/kwsys/ProcessUNIX.c
+@@ -59,6 +59,7 @@
+ #include <string.h>    /* strdup, strerror, memset */
+ #include <sys/time.h>  /* struct timeval */
+ #include <sys/types.h> /* pid_t, fd_set */
++#include <sys/select.h>
+ #include <sys/wait.h>  /* waitpid */
+ #include <sys/stat.h>  /* open mode */
+ #include <unistd.h>    /* pipe, close, fork, execvp, select, _exit */
+@@ -112,10 +113,9 @@
+ # define KWSYSPE_USE_SELECT 1
+ #endif
+ 
+-/* Some platforms do not have siginfo on their signal handlers.  */
+-#if defined(SA_SIGINFO) && !defined(__BEOS__)
+-# define KWSYSPE_USE_SIGINFO 1
+-#endif
++/* SrvrOS supports SA_SIGINFO only for SIGUSR1.  Use the ordinary
++   handler to notify the parent of SIGCHLD on its signal pipe.  */
++#define KWSYSPE_USE_SIGINFO 0
+ 
+ /* The number of pipes for the child's output.  The standard stdout
+    and stderr pipes are the first two.  One more pipe is used to
+@@ -2652,7 +2652,7 @@
+ # endif
+ #else
+     newSigChldAction.sa_handler = kwsysProcessesSignalHandler;
+-    newSigChldAction.sa_flags = SA_NOCLDSTOP;
++    newSigChldAction.sa_flags = 0;
+ #endif
+     while((sigaction(SIGCHLD, &newSigChldAction,
+                      &kwsysProcessesOldSigChldAction) < 0) &&
+@@ -2748,7 +2748,7 @@
+   struct sigaction newSigChldAction;
+   memset(&newSigChldAction, 0, sizeof(struct sigaction));
+   newSigChldAction.sa_handler = kwsysProcessesSignalHandler;
+-  newSigChldAction.sa_flags = SA_NOCLDSTOP;
++  newSigChldAction.sa_flags = 0;
+   while((sigaction(SIGCHLD, &newSigChldAction,
+                    &kwsysProcessesOldSigChldAction) < 0) &&
+         (errno == EINTR));
+--- a/Source/kwsys/SystemTools.cxx
++++ b/Source/kwsys/SystemTools.cxx
+@@ -59,12 +59,16 @@
+ // support for realpath call
+ #ifndef _WIN32
+ #include <sys/time.h>
++extern "C" {
+ #include <utime.h>
++}
+ #include <limits.h>
+ #include <sys/wait.h>
++extern "C" {
+ #include <sys/ioctl.h>
+ #include <unistd.h>
+ #include <pwd.h>
++}
+ #ifndef __VMS
+ #include <sys/param.h>
+ #include <termios.h>
+@@ -104,7 +108,9 @@
+ #ifdef _MSC_VER
+ #include <sys/utime.h>
+ #else
++extern "C" {
+ #include <utime.h>
++}
+ #endif
+ 
+ 
+--- a/Source/cmSystemTools.cxx
++++ b/Source/cmSystemTools.cxx
+@@ -39,7 +39,9 @@
+ # include <sys/time.h>
+ # include <sys/types.h>
+ # include <unistd.h>
++extern "C" {
+ # include <utime.h>
++}
+ # include <sys/wait.h>
+ #endif
+ 
+--- a/Source/cmLocalUnixMakefileGenerator3.cxx
++++ b/Source/cmLocalUnixMakefileGenerator3.cxx
+@@ -675,7 +675,7 @@
+ #if !defined(__VMS)
+       makefileStream
+         << "# The shell in which to execute make rules.\n"
+-        << "SHELL = /bin/sh\n"
++        << "SHELL = /fat/bin/sh\n"
+         << "\n";
+ #endif
+     }
+--- a/Modules/CMakeDetermineCompilerId.cmake
++++ b/Modules/CMakeDetermineCompilerId.cmake
+@@ -94,6 +94,12 @@
+ # Function to build the compiler id source file and look for output
+ # files.
+ function(CMAKE_DETERMINE_COMPILER_ID_BUILD lang testflags src)
++  # SrvrOS cc requires -o even in compile-only mode.  Inspect the
++  # compiler id object directly, without linking a complete SDK runtime.
++  if("${CMAKE_${lang}_COMPILER}" STREQUAL "/devkit/sdk/bin/cc")
++    set(testflags -c -o CompilerId.o)
++  endif()
++
+   # Create a clean working directory.
+   file(REMOVE_RECURSE ${CMAKE_${lang}_COMPILER_ID_DIR})
+   file(MAKE_DIRECTORY ${CMAKE_${lang}_COMPILER_ID_DIR})
+--- a/Modules/CMakePlatformId.h.in
++++ b/Modules/CMakePlatformId.h.in
+@@ -1,5 +1,8 @@
+ /* Identify known platforms by name.  */
+-#if defined(__linux) || defined(__linux__) || defined(linux)
++#if defined(__srvros__)
++# define PLATFORM_ID "SrvrOS"
++
++#elif defined(__linux) || defined(__linux__) || defined(linux)
+ # define PLATFORM_ID "Linux"
+ 
+ #elif defined(__CYGWIN__)
+--- a/Modules/Compiler/TinyCC-C.cmake
++++ b/Modules/Compiler/TinyCC-C.cmake
+@@ -6,3 +6,8 @@
+ set (CMAKE_C_FLAGS_MINSIZEREL_INIT "-DNDEBUG")
+ set (CMAKE_C_FLAGS_RELEASE_INIT "-DNDEBUG")
+ set (CMAKE_C_FLAGS_RELWITHDEBINFO_INIT "-g -DNDEBUG")
++
++# Generic defaults to .obj, but the SrvrOS driver accepts .o at link time.
++if("${CMAKE_C_COMPILER}" STREQUAL "/devkit/sdk/bin/cc")
++  set(CMAKE_C_OUTPUT_EXTENSION ".o")
++endif()

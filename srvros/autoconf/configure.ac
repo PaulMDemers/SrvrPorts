@@ -1,0 +1,4 @@
+AC_INIT([srvr-check], [1.0])
+AC_CONFIG_SRCDIR([configure.ac])
+AC_MSG_NOTICE([SRVR_CONFIGURE_OK])
+AC_OUTPUT

@@ -1,0 +1,8 @@
+cc = /devkit/sdk/bin/cc
+rule compile
+  command = $cc -c -o $out $in
+rule link
+  command = $cc -o $out $in
+build hello.o: compile hello.c
+build hello: link hello.o
+default hello

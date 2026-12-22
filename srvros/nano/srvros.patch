@@ -1,0 +1,178 @@
+--- a/chars.c
++++ b/chars.c
+@@ -22,6 +22,7 @@
+ #include "prototypes.h"
+ 
+ #include <ctype.h>
++#include "srvros.h"
+ #include <string.h>
+ 
+ #ifdef ENABLE_UTF8
+@@ -486,7 +487,7 @@
+ 		return NULL;
+ 	} else
+ #endif
+-		return (char *)strcasestr(haystack, needle);
++		return nano_strcasestr(haystack, needle);
+ }
+ 
+ /* This function is equivalent to strstr(), except in that it scans the
+--- a/files.c
++++ b/files.c
+@@ -23,7 +23,7 @@
+ 
+ #include <errno.h>
+ #include <fcntl.h>
+-#include <libgen.h>
++#include "srvros.h"
+ #ifdef HAVE_PWD_H
+ #include <pwd.h>
+ #endif
+@@ -347,7 +347,7 @@
+ bool has_valid_path(const char *filename)
+ {
+ 	char *namecopy = copy_of(filename);
+-	char *parentdir = dirname(namecopy);
++	char *parentdir = nano_dirname(namecopy);
+ 	struct stat parentinfo;
+ 	bool validity = FALSE;
+ 	bool gone = FALSE;
+@@ -1456,7 +1456,6 @@
+ {
+ 	const char *env_dir = getenv("TMPDIR");
+ 	char *tempdir = NULL, *tempfile_name = NULL;
+-	char *extension;
+ 	int descriptor;
+ 
+ 	/* Get the absolute path for the first directory among $TMPDIR
+@@ -1470,16 +1469,9 @@
+ 	if (tempdir == NULL)
+ 		tempdir = copy_of("/tmp/");
+ 
+-	extension = strrchr(openfile->filename, '.');
+-
+-	if (!extension || strchr(extension, '/'))
+-		extension = openfile->filename + strlen(openfile->filename);
+-
+-	tempfile_name = nrealloc(tempdir, strlen(tempdir) + 12 + strlen(extension));
++	tempfile_name = nrealloc(tempdir, strlen(tempdir) + 12);
+ 	strcat(tempfile_name, "nano.XXXXXX");
+-	strcat(tempfile_name, extension);
+-
+-	descriptor = mkstemps(tempfile_name, strlen(extension));
++	descriptor = mkstemp(tempfile_name);
+ 
+ 	*stream = (descriptor > 0) ? fdopen(descriptor, "r+b") : NULL;
+ 
+--- a/global.c
++++ b/global.c
+@@ -24,7 +24,7 @@
+ #include <ctype.h>
+ #include <string.h>
+ #include <strings.h>
+-#include <term.h>
++
+ 
+ /* Global variables. */
+ #ifndef NANO_TINY
+@@ -723,8 +723,8 @@
+ #endif /* ENABLE_HELP */
+ 
+ 	/* If Backspace is not ^H, then ^H can be used for Help. */
+-	char *bsp_string = tgetstr("kb", NULL);
+-	char *help_key = (bsp_string && *bsp_string != 0x08) ? "^H" : "^N";
++	/* Avoid claiming Ctrl-H, as the terminal may send it for Backspace. */
++	char *help_key = "^N";
+ 
+ #ifdef ENABLE_HELP
+ #define WHENHELP(description)  description
+--- a/nano.c
++++ b/nano.c
+@@ -25,7 +25,7 @@
+ #include <ctype.h>
+ #include <errno.h>
+ #include <fcntl.h>
+-#include <getopt.h>
++#include "srvros.h"
+ #ifdef __linux__
+ #include <sys/ioctl.h>
+ #endif
+@@ -1876,12 +1876,13 @@
+ 
+ 	/* Set a sensible default, different from what Pico does. */
+ 	SET(NO_WRAP);
++	SET(RAW_SEQUENCES);
+ 
+ 	/* If the executable's name starts with 'r', activate restricted mode. */
+ 	if (*(tail(argv[0])) == 'r')
+ 		SET(RESTRICTED);
+ 
+-	while ((optchr = getopt_long(argc, argv, "ABC:DEFGHIJ:KLMNOPQ:RST:UVWX:Y:Z"
++	while ((optchr = nano_getopt(argc, argv, "ABC:DEFGHIJ:KLMNOPQ:RST:UVWX:Y:Z"
+ 				"abcdef:ghijklmno:pqr:s:tuvwxyz!@%_0/", long_options, NULL)) > 0) {
+ 		switch (optchr) {
+ #ifndef NANO_TINY
+--- a/utils.c
++++ b/utils.c
+@@ -20,6 +20,7 @@
+  **************************************************************************/
+ 
+ #include "prototypes.h"
++#include "srvros.h"
+ 
+ #include <errno.h>
+ #ifdef HAVE_PWD_H
+@@ -250,16 +251,14 @@
+ 				next_rung = step_right(haystack, last_find);
+ 				regmatches[0].rm_so = next_rung;
+ 				regmatches[0].rm_eo = far_end;
+-				if (regexec(&search_regexp, haystack, 1, regmatches,
+-										REG_STARTEND) != 0)
++				if (nano_suffix_match(&search_regexp, haystack, 1, regmatches) != 0)
+ 					break;
+ 			}
+ 
+ 			/* Find the last match again, to get possible submatches. */
+ 			regmatches[0].rm_so = floor;
+ 			regmatches[0].rm_eo = far_end;
+-			if (regexec(&search_regexp, haystack, 10, regmatches,
+-										REG_STARTEND) != 0)
++			if (nano_suffix_match(&search_regexp, haystack, 10, regmatches) != 0)
+ 				return NULL;
+ 
+ 			return haystack + regmatches[0].rm_so;
+@@ -268,8 +267,7 @@
+ 		/* Do a forward regex search from the starting point. */
+ 		regmatches[0].rm_so = start - haystack;
+ 		regmatches[0].rm_eo = strlen(haystack);
+-		if (regexec(&search_regexp, haystack, 10, regmatches,
+-										REG_STARTEND) != 0)
++		if (nano_suffix_match(&search_regexp, haystack, 10, regmatches) != 0)
+ 			return NULL;
+ 		else
+ 			return haystack + regmatches[0].rm_so;
+--- a/winio.c
++++ b/winio.c
+@@ -240,11 +240,11 @@
+ 			}
+ 		}
+ #endif
+-		/* When we've failed to get a keycode millions of times in a row,
++		/* When the terminal adapter repeatedly returns a blocking read error,
+ 		 * assume our input source is gone and die gracefully.  We could
+ 		 * check if errno is set to EIO ("Input/output error") and die in
+ 		 * that case, but it's not always set properly.  Argh. */
+-		if (input == ERR && ++errcount == 12345678)
++		if (input == ERR && ++errcount == 16)
+ 			die(_("Too many errors from stdin\n"));
+ 	}
+ 
+@@ -2526,7 +2526,7 @@
+ 		statusline(ALERT, "Misplaced cursor -- please report a bug");
+ #endif
+ 
+-#ifdef _CURSES_H_
++#if defined(_CURSES_H_) || defined(NANO_CURSES_H)
+ 	wnoutrefresh(midwin);  /* Only needed for NetBSD curses. */
+ #endif
+ 

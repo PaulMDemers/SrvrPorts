@@ -1,0 +1,872 @@
+--- a/common/lib/acpi.c
++++ b/common/lib/acpi.c
+@@ -264,7 +264,7 @@
+ 
+     for (size_t i = 0; i < memmap_entries; i++) {
+         uint64_t entry_base = memmap[i].base;
+-        uint64_t entry_top  = CHECKED_ADD(entry_base, memmap[i].length, continue);
++        uint64_t entry_top  = CHECKED_ADD(entry_base, memmap[i].length, panic(false, "Range overflow"));
+ 
+         if (entry_base >= top || entry_top <= base) {
+             continue;
+@@ -436,7 +436,7 @@
+         }
+ 
+         uint64_t base = entry->PhysicalStart;
+-        uint64_t length = CHECKED_MUL(entry->NumberOfPages, 4096, continue);
++        uint64_t length = CHECKED_MUL(entry->NumberOfPages, 4096, panic(false, "Range overflow"));
+ 
+         memmap_alloc_range(base, length, MEMMAP_RESERVED_MAPPED, 0, true, false, true);
+     }
+--- a/common/lib/elf.c
++++ b/common/lib/elf.c
+@@ -1,3 +1,4 @@
++int popcount64(unsigned long long);
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <lib/misc.h>
+@@ -284,7 +285,7 @@
+     for (uint16_t i = 0; i < hdr->ph_num; i++) {
+         struct elf64_phdr *phdr = (void *)elf + (hdr->phoff + i * hdr->phdr_size);
+ 
+-        uint64_t seg_end = CHECKED_ADD(phdr->p_vaddr, phdr->p_filesz, continue);
++        uint64_t seg_end = CHECKED_ADD(phdr->p_vaddr, phdr->p_filesz, panic(false, "Range overflow"));
+ 
+         if (phdr->p_vaddr <= *offset && seg_end > *offset) {
+             if (out_seg_size != NULL) {
+@@ -439,7 +440,7 @@
+             if ((entry & 1) == 0) {
+                 relocs_i++;
+             } else {
+-                relocs_i += __builtin_popcountll(entry) - 1;
++                relocs_i += popcount64(entry) - 1;
+             }
+         }
+     }
+@@ -1121,7 +1122,7 @@
+ 
+         if (!entry_adjusted
+          && *entry_point >= phdr->p_vaddr
+-         && *entry_point < CHECKED_ADD(phdr->p_vaddr, phdr->p_memsz, continue)) {
++         && *entry_point < CHECKED_ADD(phdr->p_vaddr, phdr->p_memsz, panic(false, "Range overflow"))) {
+             *entry_point -= phdr->p_vaddr;
+             *entry_point += phdr->p_paddr;
+             entry_adjusted = true;
+@@ -1204,7 +1205,7 @@
+ 
+         if (!entry_adjusted
+          && *entry_point >= phdr->p_vaddr
+-         && *entry_point < CHECKED_ADD(phdr->p_vaddr, phdr->p_memsz, continue)) {
++         && *entry_point < CHECKED_ADD(phdr->p_vaddr, phdr->p_memsz, panic(false, "Range overflow"))) {
+             *entry_point -= phdr->p_vaddr;
+             *entry_point += phdr->p_paddr;
+             entry_adjusted = true;
+--- a/common/lib/fb.c
++++ b/common/lib/fb.c
+@@ -75,6 +75,7 @@
+ }
+ 
+ #if defined (__x86_64__) || defined (__i386__)
++extern void flush_line(uintptr_t);
+ static void fb_flush_x86(volatile void *base, size_t length) {
+     static size_t clsz = 0;
+     if (clsz == 0) {
+@@ -89,7 +90,7 @@
+     uintptr_t start = ALIGN_DOWN((uintptr_t)base, clsz);
+     uintptr_t end = ALIGN_UP((uintptr_t)base + length, clsz, panic(false, "fb: Alignment overflow"));
+     for (uintptr_t ptr = start; ptr < end; ptr += clsz) {
+-        asm volatile ("clflush (%0)" :: "r"(ptr) : "memory");
++        flush_line(ptr);
+     }
+ }
+ 
+--- a/common/lib/misc.c
++++ b/common/lib/misc.c
+@@ -11,7 +11,6 @@
+ #include <lib/bli.h>
+ #include <fs/file.h>
+ #include <mm/pmm.h>
+-#include <libfdt.h>
+ 
+ #if defined (UEFI)
+ EFI_SYSTEM_TABLE *gST;
+@@ -115,93 +114,6 @@
+     return 64;
+ }
+ 
+-void *get_device_tree_blob(const char *config, size_t extra_size) {
+-    int ret;
+-
+-    size_t size = 0;
+-    void *dtb = NULL;
+-
+-    {
+-        char *dtb_path = NULL;
+-        bool soft_panic;
+-        if (config != NULL) {
+-            dtb_path = config_get_value(config, 0, "dtb_path");
+-            soft_panic = true;
+-        }
+-        if (dtb_path == NULL) {
+-            dtb_path = config_get_value(NULL, 0, "global_dtb");
+-            soft_panic = false;
+-        }
+-        if (dtb_path != NULL) {
+-            struct file_handle *dtb_file;
+-            if ((dtb_file = uri_open(dtb_path)) == NULL)
+-                panic(soft_panic, "dtb: Failed to open device tree blob with path `%#`. Is the path correct?", dtb_path);
+-
+-            dtb = freadall(dtb_file, MEMMAP_BOOTLOADER_RECLAIMABLE);
+-            size = dtb_file->size;
+-            fclose(dtb_file);
+-            printv("dtb: loaded dtb at %p from file `%#`\n", dtb, dtb_path);
+-        }
+-    }
+-
+-#if defined (UEFI)
+-    if (!dtb) {
+-        EFI_GUID dtb_guid = EFI_DTB_TABLE_GUID;
+-        for (size_t i = 0; i < gST->NumberOfTableEntries; i++) {
+-            EFI_CONFIGURATION_TABLE *cur_table = &gST->ConfigurationTable[i];
+-            if (memcmp(&cur_table->VendorGuid, &dtb_guid, sizeof(EFI_GUID)))
+-                continue;
+-            size = fdt_totalsize(cur_table->VendorTable);
+-            dtb = ext_mem_alloc(size);
+-            ret = fdt_open_into(cur_table->VendorTable, dtb, size);
+-            if (ret < 0) {
+-                panic(true, "dtb: failed to resize new DTB");
+-            }
+-            printv("dtb: found dtb at %p via EFI\n", cur_table->VendorTable);
+-            break;
+-        }
+-    }
+-#endif
+-
+-    if (extra_size == 0) {
+-        return dtb;
+-    }
+-
+-    if (dtb) {
+-        printv("dtb: dtb has size %X\n", (uint64_t)size);
+-
+-        size_t new_size = CHECKED_ADD(size, extra_size,
+-            panic(true, "dtb: size overflow"));
+-        void *new_tab = ext_mem_alloc(new_size);
+-
+-        ret = fdt_open_into(dtb, new_tab, new_size);
+-        if (ret < 0) {
+-            panic(true, "dtb: failed to resize new DTB");
+-        }
+-
+-        pmm_free(dtb, size);
+-        return new_tab;
+-    }
+-
+-    dtb = ext_mem_alloc(extra_size);
+-
+-    ret = fdt_create_empty_tree(dtb, extra_size);
+-    if (ret < 0) {
+-        panic(true, "dtb: failed to create a device tree blob: '%s'", fdt_strerror(ret));
+-    }
+-
+-    ret = fdt_setprop_u32(dtb, 0, "#address-cells", 2);
+-    if (ret < 0) {
+-        panic(true, "dtb: failed to set #address-cells: '%s'", fdt_strerror(ret));
+-    }
+-
+-    ret = fdt_setprop_u32(dtb, 0, "#size-cells", 1);
+-    if (ret < 0) {
+-        panic(true, "dtb: failed to set #size-cells: '%s'", fdt_strerror(ret));
+-    }
+-
+-    return dtb;
+-}
+ 
+ #if defined (UEFI)
+ 
+--- a/common/lib/panic.s2.c
++++ b/common/lib/panic.s2.c
+@@ -21,7 +21,6 @@
+ 
+     quiet = false;
+ 
+-    FOR_TERM(TERM->autoflush = true);
+ 
+     if (
+ #if defined (BIOS)
+@@ -45,47 +44,5 @@
+     va_end(args);
+ 
+     print("\n");
+-    print_stacktrace(NULL);
+-
+-    if (
+-#if defined (BIOS)
+-      stage3_loaded == true &&
+-#elif defined (UEFI)
+-      efi_boot_services_exited == false &&
+-#endif
+-      allow_menu == true) {
+-        print("Press a key to return to %s.", booting_from_editor ? "editor" : "menu");
+-
+-        getchar();
+-
+-        // This fixes a crash
+-        term_notready();
+-
+-        menu(false);
+-/*
+-        fb_clear(&fbinfo);
+-
+-        // release all uefi memory and return to firmware
+-        pmm_release_uefi_mem();
+-        gBS->Exit(efi_image_handle, EFI_ABORTED, 0, NULL);
+-*/
+-    } else {
+-#if defined (BIOS)
+-        print("Press CTRL+ALT+DEL to reboot.");
+-        rm_hcf();
+-#elif defined (UEFI)
+-        print("System halted.");
+-        for (;;) {
+-#if defined (__x86_64__) || defined (__i386__)
+-            asm ("hlt");
+-#elif defined (__aarch64__) || defined (__riscv)
+-            asm ("wfi");
+-#elif defined (__loongarch64)
+-            asm ("idle 0");
+-#else
+-#error Unknown architecture
+-#endif
+-        }
+-#endif
+-    }
++    rm_hcf();
+ }
+--- a/common/lib/print.s2.c
++++ b/common/lib/print.s2.c
+@@ -202,17 +202,7 @@
+     }
+ 
+ out:
+-    if (!quiet) {
+-#if defined (BIOS)
+-        if (stage3_loaded) {
+-#endif
+-            FOR_TERM(flanterm_write(TERM, print_buf, print_buf_i));
+-#if defined (BIOS)
+-        } else {
+-            s2_print(print_buf, print_buf_i);
+-        }
+-#endif
+-    }
++    if (!quiet && !stage3_loaded) s2_print(print_buf, print_buf_i);
+ 
+     for (size_t i = 0; i < print_buf_i; i++) {
+ #if defined (__x86_64__) || defined (__i386__)
+--- a/common/lib/rand.c
++++ b/common/lib/rand.c
+@@ -1,3 +1,4 @@
++unsigned hw_seed(void), hw_rand(void);
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <stdbool.h>
+@@ -30,7 +31,7 @@
+ #if defined (__x86_64__)
+             (uint32_t)rdseed(uint64_t); // Always do a 64-bit op on 64-bit to work around CPU bugs.
+ #elif defined (__i386__)
+-            rdseed(uint32_t);
++            hw_seed();
+ #endif
+         if (val != 0) return val;
+     } else if (cpuid(0x01, 0, &eax, &ebx, &ecx, &edx) && (ecx & (1 << 30))) {
+@@ -38,7 +39,7 @@
+ #if defined (__x86_64__)
+             (uint32_t)rdrand(uint64_t); // As above.
+ #elif defined (__i386__)
+-            rdrand(uint32_t);
++            hw_rand();
+ #endif
+         if (val != 0) return val;
+     }
+--- a/common/mm/pmm.c
++++ b/common/mm/pmm.c
+@@ -25,7 +25,7 @@
+             continue;
+         }
+ 
+-        uint64_t memmap_top = CHECKED_ADD(memmap[i].base, memmap[i].length, continue);
++        uint64_t memmap_top = CHECKED_ADD(memmap[i].base, memmap[i].length, panic(false, "Range overflow"));
+ 
+         if (full_overlap_check(base, top, memmap[i].base, memmap_top)) {
+             return true;
+--- a/common/mm/pmm.s2.c
++++ b/common/mm/pmm.s2.c
+@@ -141,7 +141,7 @@
+ 
+             uint64_t res_base   = m[j].base;
+             uint64_t res_length = m[j].length;
+-            uint64_t res_top    = CHECKED_ADD(res_base, res_length, continue);
++            uint64_t res_top    = CHECKED_ADD(res_base, res_length, panic(false, "Range overflow"));
+ 
+             // Non-usable entry fully contains usable entry
+             if (res_base <= base && res_top >= top) {
+@@ -226,10 +226,10 @@
+          && m[i].type != MEMMAP_USABLE)
+             continue;
+ 
+-        uint64_t merge_top = CHECKED_ADD(m[i].base, m[i].length, continue);
++        uint64_t merge_top = CHECKED_ADD(m[i].base, m[i].length, panic(false, "Range overflow"));
+         if (m[i+1].type == m[i].type
+          && m[i+1].base == merge_top) {
+-            m[i].length = CHECKED_ADD(m[i].length, m[i+1].length, continue);
++            m[i].length = CHECKED_ADD(m[i].length, m[i+1].length, panic(false, "Range overflow"));
+ 
+             // Eradicate from memmap
+             for (size_t j = i + 2; j < count; j++) {
+@@ -274,7 +274,7 @@
+ 
+         memmap[memmap_entries] = e820_map[i];
+ 
+-        uint64_t top = CHECKED_ADD(memmap[memmap_entries].base, memmap[memmap_entries].length, continue);
++        uint64_t top = CHECKED_ADD(memmap[memmap_entries].base, memmap[memmap_entries].length, panic(false, "Range overflow"));
+ 
+         if (memmap[memmap_entries].type == MEMMAP_USABLE) {
+             if (memmap[memmap_entries].base >= EBDA && memmap[memmap_entries].base < 0x100000) {
+@@ -385,7 +385,7 @@
+         }
+ 
+         uint64_t base = entry->PhysicalStart;
+-        uint64_t length = CHECKED_MUL(entry->NumberOfPages, 4096, continue);
++        uint64_t length = CHECKED_MUL(entry->NumberOfPages, 4096, panic(false, "Range overflow"));
+ 
+         if (memmap_entries == memmap_max_entries) {
+             panic(false, "Memory map exhausted.");
+@@ -418,7 +418,7 @@
+         EFI_PHYSICAL_ADDRESS base = untouched_memmap[i].base;
+ 
+ #if defined (__i386__)
+-        if (CHECKED_ADD(untouched_memmap[i].base, untouched_memmap[i].length, continue) > 0x100000000) {
++        if (CHECKED_ADD(untouched_memmap[i].base, untouched_memmap[i].length, panic(false, "Range overflow")) > 0x100000000) {
+             continue;
+         }
+ #endif
+@@ -480,9 +480,9 @@
+             EFI_MEMORY_DESCRIPTOR *entry = (void *)efi_mmap + i * efi_desc_size;
+ 
+             uint64_t base = r->base;
+-            uint64_t top = CHECKED_ADD(base, r->length, continue);
++            uint64_t top = CHECKED_ADD(base, r->length, panic(false, "Range overflow"));
+             uint64_t efi_base = entry->PhysicalStart;
+-            uint64_t efi_size = CHECKED_MUL(entry->NumberOfPages, 4096, continue);
++            uint64_t efi_size = CHECKED_MUL(entry->NumberOfPages, 4096, panic(false, "Range overflow"));
+ 
+             if (efi_base < base) {
+                 if (efi_size <= base - efi_base)
+@@ -491,7 +491,7 @@
+                 efi_base = base;
+             }
+ 
+-            uint64_t efi_top = CHECKED_ADD(efi_base, efi_size, continue);
++            uint64_t efi_top = CHECKED_ADD(efi_base, efi_size, panic(false, "Range overflow"));
+ 
+             if (efi_top > top) {
+                 if (efi_size <= efi_top - top)
+@@ -663,7 +663,7 @@
+             continue;
+ 
+         uint64_t entry_base = memmap[i].base;
+-        uint64_t entry_top  = CHECKED_ADD(memmap[i].base, memmap[i].length, continue);
++        uint64_t entry_top  = CHECKED_ADD(memmap[i].base, memmap[i].length, panic(false, "Range overflow"));
+ 
+         if (entry_top > limit) {
+             entry_top = limit;
+@@ -733,7 +733,7 @@
+             if (mmap[i].type != MEMMAP_USABLE)
+                 continue;
+             uint64_t base = mmap[i].base;
+-            uint64_t top = CHECKED_ADD(base, mmap[i].length, continue);
++            uint64_t top = CHECKED_ADD(base, mmap[i].length, panic(false, "Range overflow"));
+             if (base <= lower_end && top > lower_end) {
+                 lower_end = top;
+                 progress = true;
+@@ -763,7 +763,7 @@
+     // Handle overlapping new entries.
+     for (size_t i = 0; i < count; i++) {
+         uint64_t entry_base = m[i].base;
+-        uint64_t entry_top = CHECKED_ADD(m[i].base, m[i].length, continue);
++        uint64_t entry_top = CHECKED_ADD(m[i].base, m[i].length, panic(false, "Range overflow"));
+ 
+         // Full overlap
+         if (base <= entry_base && top >= entry_top) {
+@@ -826,7 +826,7 @@
+ uint64_t pmm_check_type(uint64_t addr) {
+     for (size_t i = 0; i < memmap_entries; i++) {
+         uint64_t entry_base = memmap[i].base;
+-        uint64_t entry_top  = CHECKED_ADD(memmap[i].base, memmap[i].length, continue);
++        uint64_t entry_top  = CHECKED_ADD(memmap[i].base, memmap[i].length, panic(false, "Range overflow"));
+ 
+         if (addr >= entry_base && addr < entry_top) {
+             return memmap[i].type;
+@@ -858,7 +858,7 @@
+             continue;
+ 
+         uint64_t entry_base = m[i].base;
+-        uint64_t entry_top = CHECKED_ADD(m[i].base, m[i].length, continue);
++        uint64_t entry_top = CHECKED_ADD(m[i].base, m[i].length, panic(false, "Range overflow"));
+ 
+         if (base >= entry_base && base < entry_top && top <= entry_top) {
+             if (simulation)
+--- a/common/protos/limine.c
++++ b/common/protos/limine.c
+@@ -14,14 +14,12 @@
+ #include <lib/libc.h>
+ #include <lib/gterm.h>
+ #include <lib/fdt.h>
+-#include <libfdt.h>
+ #include <lib/uri.h>
+ #include <sys/smp.h>
+ #include <sys/cpu.h>
+ #include <sys/gdt.h>
+ #include <lib/fb.h>
+ #include <lib/term.h>
+-#include <flanterm_backends/fb.h>
+ #include <sys/pic.h>
+ #include <sys/lapic.h>
+ #include <sys/iommu.h>
+@@ -30,7 +28,6 @@
+ #include <mm/pmm.h>
+ #include <pxe/tftp.h>
+ #include <drivers/edid.h>
+-#include <drivers/vga_textmode.h>
+ #include <lib/rand.h>
+ #define LIMINE_NO_POINTERS
+ #include <protos/limine.h>
+@@ -79,7 +76,7 @@
+ 
+         uint64_t base = memmap[i].base;
+         uint64_t length = memmap[i].length;
+-        uint64_t top = CHECKED_ADD(base, length, continue);
++        uint64_t top = CHECKED_ADD(base, length, panic(false, "Range overflow"));
+ 
+         if (base_revision < 3 && base < 0x100000000) {
+             base = 0x100000000;
+@@ -89,7 +86,7 @@
+             continue;
+         }
+ 
+-        uint64_t aligned_top = ALIGN_UP(top, 0x40000000, continue);
++        uint64_t aligned_top = ALIGN_UP(top, 0x40000000, panic(false, "Range overflow"));
+ 
+         if (aligned_top > ret) {
+             ret = aligned_top;
+@@ -123,7 +120,7 @@
+ 
+         uint64_t base   = _memmap[i].base;
+         uint64_t length = _memmap[i].length;
+-        uint64_t top    = CHECKED_ADD(base, length, continue);
++        uint64_t top    = CHECKED_ADD(base, length, panic(false, "Range overflow"));
+ 
+         if (base < 0x100000000) {
+             base = 0x100000000;
+@@ -134,7 +131,7 @@
+         }
+ 
+         uint64_t aligned_base   = ALIGN_DOWN(base, 0x1000);
+-        uint64_t aligned_top    = ALIGN_UP(top, 0x1000, continue);
++        uint64_t aligned_top    = ALIGN_UP(top, 0x1000, panic(false, "Range overflow"));
+         uint64_t aligned_length = aligned_top - aligned_base;
+ 
+         map_pages(pagemap, aligned_base, aligned_base, VMM_FLAG_WRITE, aligned_length);
+@@ -237,7 +234,7 @@
+         }
+ 
+         aligned_base = ALIGN_DOWN(base, 0x1000);
+-        aligned_top  = ALIGN_UP(top, 0x1000, continue);
++        aligned_top  = ALIGN_UP(top, 0x1000, panic(false, "Range overflow"));
+ 
+         if (aligned_base == pending_top && pending_top != 0) {
+             pending_top = aligned_top;
+@@ -272,10 +269,10 @@
+ 
+         uint64_t base   = _memmap[i].base;
+         uint64_t length = _memmap[i].length;
+-        uint64_t top    = CHECKED_ADD(base, length, continue);
++        uint64_t top    = CHECKED_ADD(base, length, panic(false, "Range overflow"));
+ 
+         uint64_t aligned_base   = ALIGN_DOWN(base, 0x1000);
+-        uint64_t aligned_top    = ALIGN_UP(top, 0x1000, continue);
++        uint64_t aligned_top    = ALIGN_UP(top, 0x1000, panic(false, "Range overflow"));
+         uint64_t aligned_length = aligned_top - aligned_base;
+ 
+         if (base_revision == 0) {
+@@ -357,7 +354,7 @@
+ #endif
+ 
+ #define get_phys_addr(addr) ({ \
+-    __auto_type get_phys_addr__addr = (addr); \
++    typeof(addr) get_phys_addr__addr = (addr); \
+     uintptr_t get_phys_addr__r; \
+     if (get_phys_addr__addr & ((uint64_t)1 << 63)) { \
+         get_phys_addr__r = physical_base + (get_phys_addr__addr - virtual_base); \
+@@ -1117,41 +1114,6 @@
+ FEAT_END
+ #endif
+ 
+-    // Device tree blob feature
+-FEAT_START
+-    struct limine_dtb_request *dtb_request = get_request(LIMINE_DTB_REQUEST_ID);
+-    if (dtb_request == NULL) {
+-        break; // next feature
+-    }
+-
+-    void *dtb = get_device_tree_blob(config, 0);
+-
+-    if (dtb) {
+-        // Delete all /memory@... nodes.
+-        // The executable must use the given UEFI memory map instead.
+-        while (true) {
+-            int offset = fdt_subnode_offset_namelen(dtb, 0, "memory@", 7);
+-
+-            if (offset == -FDT_ERR_NOTFOUND) {
+-                break;
+-            }
+-
+-            if (offset < 0) {
+-                panic(true, "limine: failed to find node: '%s'", fdt_strerror(offset));
+-            }
+-
+-            int ret = fdt_del_node(dtb, offset);
+-            if (ret < 0) {
+-                panic(true, "limine: failed to delete memory node: '%s'", fdt_strerror(ret));
+-            }
+-        }
+-
+-        struct limine_dtb_response *dtb_response =
+-            ext_mem_alloc(sizeof(struct limine_dtb_response));
+-        dtb_response->dtb_ptr = reported_addr(dtb);
+-        dtb_request->response = reported_addr(dtb_response);
+-    }
+-FEAT_END
+ 
+     // Stack size
+     uint64_t stack_size = 65536;
+@@ -1350,9 +1312,9 @@
+         }
+ 
+         uint64_t fb_base = memmap[i].base;
+-        uint64_t fb_top = CHECKED_ADD(fb_base, memmap[i].length, continue);
++        uint64_t fb_top = CHECKED_ADD(fb_base, memmap[i].length, panic(false, "Range overflow"));
+         uint64_t fb_aligned_base = ALIGN_DOWN(fb_base, 4096);
+-        uint64_t fb_aligned_top = ALIGN_UP(fb_top, 4096, continue);
++        uint64_t fb_aligned_top = ALIGN_UP(fb_top, 4096, panic(false, "Range overflow"));
+ 
+         // No overshoot means no possible overlap.
+         if (fb_aligned_base == fb_base && fb_aligned_top == fb_top) {
+@@ -1365,7 +1327,7 @@
+             }
+ 
+             uint64_t region_base = memmap[j].base;
+-            uint64_t region_top = CHECKED_ADD(region_base, memmap[j].length, continue);
++            uint64_t region_top = CHECKED_ADD(region_base, memmap[j].length, panic(false, "Range overflow"));
+ 
+             // Check if this region overlaps with the framebuffer's page-aligned extent.
+             if (region_top <= fb_aligned_base || region_base >= fb_aligned_top) {
+@@ -1451,62 +1413,6 @@
+     framebuffer_request->response = reported_addr(framebuffer_response);
+ FEAT_END
+ 
+-    // Flanterm FB init params feature
+-FEAT_START
+-    struct limine_flanterm_fb_init_params_request *fip_request = get_request(LIMINE_FLANTERM_FB_INIT_PARAMS_REQUEST_ID);
+-    if (fip_request == NULL) {
+-        break;
+-    }
+-
+-    if (fbp == NULL || fbs_count == 0) {
+-        break;
+-    }
+-
+-    struct flanterm_params *fip_raw = ext_mem_alloc_counted(fbs_count, sizeof(struct flanterm_params));
+-    size_t fip_count = gterm_prepare_flanterm_params(fbs, fbs_count, fip_raw, fbs_count);
+-
+-    struct limine_flanterm_fb_init_params *fip_entries =
+-        ext_mem_alloc_counted(fbs_count, sizeof(struct limine_flanterm_fb_init_params));
+-    uint64_t *fip_list = ext_mem_alloc_counted(fbs_count, sizeof(uint64_t));
+-
+-    size_t fip_idx = 0;
+-    for (size_t i = 0; i < fbs_count; i++) {
+-        struct limine_flanterm_fb_init_params *entry = &fip_entries[i];
+-
+-        if (fbs[i].framebuffer_bpp == 32 && fip_idx < fip_count) {
+-            struct flanterm_params *raw = &fip_raw[fip_idx];
+-
+-            entry->canvas = raw->canvas != NULL ? reported_addr(raw->canvas) : 0;
+-            entry->canvas_size = raw->canvas_size;
+-            memcpy(entry->ansi_colours, raw->ansi_colours, sizeof(raw->ansi_colours));
+-            memcpy(entry->ansi_bright_colours, raw->ansi_bright_colours, sizeof(raw->ansi_bright_colours));
+-            entry->default_bg = raw->default_bg;
+-            entry->default_fg = raw->default_fg;
+-            entry->default_bg_bright = raw->default_bg_bright;
+-            entry->default_fg_bright = raw->default_fg_bright;
+-            entry->font = reported_addr(raw->font);
+-            entry->font_width = raw->font_width;
+-            entry->font_height = raw->font_height;
+-            entry->font_spacing = raw->font_spacing;
+-            entry->font_scale_x = raw->font_scale_x;
+-            entry->font_scale_y = raw->font_scale_y;
+-            entry->margin = raw->margin;
+-            entry->rotation = raw->rotation;
+-
+-            fip_idx++;
+-        }
+-
+-        fip_list[i] = reported_addr(entry);
+-    }
+-
+-    struct limine_flanterm_fb_init_params_response *fip_response =
+-        ext_mem_alloc(sizeof(struct limine_flanterm_fb_init_params_response));
+-
+-    fip_response->entry_count = fbs_count;
+-    fip_response->entries = reported_addr(fip_list);
+-
+-    fip_request->response = reported_addr(fip_response);
+-FEAT_END
+ 
+ no_fb:
+     // Boot time feature
+--- a/common/crypt/blake2b.c
++++ b/common/crypt/blake2b.c
+@@ -104,7 +104,7 @@
+         G(r, 7, v[3], v[4], v[9], v[14]); \
+     } while (0)
+ 
+-static void blake2b_compress(struct blake2b_state *state, const uint8_t block[static BLAKE2B_BLOCK_BYTES]) {
++static void blake2b_compress(struct blake2b_state *state, const uint8_t block[BLAKE2B_BLOCK_BYTES]) {
+     uint64_t m[16];
+     uint64_t v[16];
+ 
+--- a/common/protos/limine_32.asm_x86
++++ b/common/protos/limine_32.asm_x86
+@@ -65,7 +65,7 @@
+     call .p1
+   .p1:
+     add dword [esp], .mode64 - .p1
+-    retfd
++    retf
+ 
+ bits 64
+   .mode64:
+@@ -87,7 +87,7 @@
+   .p2:
+     add qword [rsp], .hh - .p2
+     add qword [rsp], rax
+-    retq
++    ret
+   .hh:
+ 
+     cmp dword [rsp+44], 1
+--- a/common/protos/limine_asm.asm_ia32
++++ b/common/protos/limine_asm.asm_ia32
+@@ -213,7 +213,7 @@
+     call .p2
+   .p2:
+     add qword [rsp], .mode32 - .p2
+-    retfq
++    o64 retf
+ 
+ bits 32
+   .mode32:
+--- a/common/./lib/libc.h
++++ b/common/./lib/libc.h
+@@ -19,10 +19,6 @@
+ int memcmp(const void *, const void *, size_t);
+ void *memmove(void *, const void *, size_t);
+ 
+-#define memset __builtin_memset
+-#define memcpy __builtin_memcpy
+-#define memcmp __builtin_memcmp
+-#define memmove __builtin_memmove
+ 
+ void *memchr(const void *, int, size_t);
+ 
+--- a/common/./lib/misc.h
++++ b/common/./lib/misc.h
+@@ -60,20 +60,20 @@
+ uint64_t strtoui(const char *s, const char **end, int base);
+ 
+ #define MIN(a, b) ({ \
+-    __auto_type MIN_a = (a); \
+-    __auto_type MIN_b = (b); \
++    typeof((a)) MIN_a = (a); \
++    typeof((b)) MIN_b = (b); \
+     MIN_a > MIN_b ? MIN_b : MIN_a; \
+ })
+ 
+ #define MAX(a, b) ({ \
+-    __auto_type MAX_a = (a); \
+-    __auto_type MAX_b = (b); \
++    typeof((a)) MAX_a = (a); \
++    typeof((b)) MAX_b = (b); \
+     MAX_a > MAX_b ? MAX_a : MAX_b; \
+ })
+ 
+ #define CHECKED_ADD(a, b, onerror) ({ \
+-    __auto_type CHECKED_ADD_a = (a); \
+-    __auto_type CHECKED_ADD_b = (b); \
++    typeof((a)) CHECKED_ADD_a = (a); \
++    typeof((b)) CHECKED_ADD_b = (b); \
+     typeof(CHECKED_ADD_a + CHECKED_ADD_b) CHECKED_ADD_res; \
+     if (__builtin_add_overflow(CHECKED_ADD_a, CHECKED_ADD_b, &CHECKED_ADD_res)) { \
+         onerror; \
+@@ -82,8 +82,8 @@
+ })
+ 
+ #define CHECKED_MUL(a, b, onerror) ({ \
+-    __auto_type CHECKED_MUL_a = (a); \
+-    __auto_type CHECKED_MUL_b = (b); \
++    typeof((a)) CHECKED_MUL_a = (a); \
++    typeof((b)) CHECKED_MUL_b = (b); \
+     typeof(CHECKED_MUL_a * CHECKED_MUL_b) CHECKED_MUL_res; \
+     if (__builtin_mul_overflow(CHECKED_MUL_a, CHECKED_MUL_b, &CHECKED_MUL_res)) { \
+         onerror; \
+@@ -92,21 +92,21 @@
+ })
+ 
+ #define DIV_ROUNDUP(a, b, onerror) ({ \
+-    __auto_type DIV_ROUNDUP_a = (a); \
+-    __auto_type DIV_ROUNDUP_b = (b); \
++    typeof((a)) DIV_ROUNDUP_a = (a); \
++    typeof((b)) DIV_ROUNDUP_b = (b); \
+     CHECKED_ADD(DIV_ROUNDUP_a, DIV_ROUNDUP_b - 1, onerror) / DIV_ROUNDUP_b; \
+ })
+ 
+ #define ALIGN_UP(x, a, onerror) ({ \
+-    __auto_type ALIGN_UP_value = (x); \
+-    __auto_type ALIGN_UP_align = (a); \
++    typeof((x)) ALIGN_UP_value = (x); \
++    typeof((a)) ALIGN_UP_align = (a); \
+     ALIGN_UP_value = DIV_ROUNDUP(ALIGN_UP_value, ALIGN_UP_align, onerror) * ALIGN_UP_align; \
+     ALIGN_UP_value; \
+ })
+ 
+ #define ALIGN_DOWN(x, a) ({ \
+-    __auto_type ALIGN_DOWN_value = (x); \
+-    __auto_type ALIGN_DOWN_align = (a); \
++    typeof((x)) ALIGN_DOWN_value = (x); \
++    typeof((a)) ALIGN_DOWN_align = (a); \
+     ALIGN_DOWN_value = (ALIGN_DOWN_value / ALIGN_DOWN_align) * ALIGN_DOWN_align; \
+     ALIGN_DOWN_value; \
+ })
+--- a/common/./lib/term.h
++++ b/common/./lib/term.h
+@@ -4,7 +4,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <lib/print.h>
+-#include <flanterm.h>
++struct flanterm_context;
+ 
+ enum {
+     _NOT_READY,
+@@ -37,16 +37,6 @@
+     } \
+ } while (0)
+ 
+-static inline void reset_term(void) {
+-    for (size_t i = 0; i < terms_i; i++) {
+-        struct flanterm_context *term = terms[i];
+-
+-        print("\e[2J\e[H");
+-        flanterm_context_reinit(term);
+-        term->cursor_enabled = true;
+-        term->double_buffer_flush(term);
+-    }
+-}
+ 
+ static inline void set_cursor_pos_helper(size_t x, size_t y) {
+     print("\e[%u;%uH", (int)y + 1, (int)x + 1);
+--- a/common/./libc-compat/string.h
++++ b/common/./libc-compat/string.h
+@@ -8,10 +8,6 @@
+ int memcmp(const void *, const void *, size_t);
+ void *memmove(void *, const void *, size_t);
+ 
+-#define memset __builtin_memset
+-#define memcpy __builtin_memcpy
+-#define memcmp __builtin_memcmp
+-#define memmove __builtin_memmove
+ 
+ void *memchr(const void *, int, size_t);
+ 
+--- a/stage1/cd/bootsect.asm
++++ b/stage1/cd/bootsect.asm
+@@ -73,7 +73,7 @@
+     jmp .h
+ 
+ %include 'read_2k_sectors.asm'
+-%include '../gdt.asm'
++%include 'gdt.asm'
+ 
+ bits 32
+ pmode:
+@@ -95,13 +95,11 @@
+ ; Align stage2 to 2K ON DISK
+ times 2048-($-$$) db 0
+ decompressor:
+-%strcat DECOMPRESSOR_PATH BUILDDIR, '/decompressor-build/decompressor.bin'
+-incbin DECOMPRESSOR_PATH
++incbin 'decompressor.bin'
+ 
+ align 16
+ stage2:
+-%strcat STAGE2_PATH BUILDDIR, '/common-bios/stage2.bin.limlz'
+-incbin STAGE2_PATH
++incbin 'stage2.bin.limlz'
+ .size: equ $ - stage2
+ 
+ times ((($-$$)+2047) & ~2047)-($-$$) db 0
+--- a/common/lib/uri.c
++++ b/common/lib/uri.c
+@@ -267,18 +267,7 @@
+         }
+ 
+         if (memcmp(hash_buf, out_buf, sizeof(out_buf)) != 0) {
+-            if (hash_mismatch_panic) {
+-                panic(true, "Blake2b hash for URI `%#` does not match!", uri);
+-            } else {
+-                print("WARNING: Blake2b hash for URI `%#` does not match!\n"
+-                      "         Press Y to continue, press any other key to return to menu...", uri);
+-
+-                char ch = getchar();
+-                if (ch != 'Y' && ch != 'y') {
+-                    menu(false);
+-                }
+-                print("\n");
+-            }
++            panic(false, "Blake2b hash for URI `%#` does not match!", uri);
+         }
+     }
+ 
+--- a/tools/limlzpack.c
++++ b/tools/limlzpack.c
+@@ -369,15 +369,15 @@
+   if (!inbuf || !outbuf) {
+     fprintf(stderr, "? malloc\n");  return 1;
+   }
+-  fread(inbuf, 1, insz, fin);
++  if (fread(inbuf, 1, insz, fin) != insz) return 1;
+   fclose(fin);
+   outsz = limlzpack(outbuf, insz * 2, inbuf, insz);
+   if (!outsz) {
+     fprintf(stderr, "? limlzpack\n");  return 1;
+   }
+   uint32_t crc = ENDSWAP(crc32_nibble(inbuf, insz));
+-  fwrite(&crc, sizeof(crc), 1, fout);
+-  fwrite(outbuf, 1, outsz, fout);
+-  fclose(fout);
++  if (fwrite(&crc, sizeof(crc), 1, fout) != 1 ||
++      fwrite(outbuf, 1, outsz, fout) != outsz || fclose(fout)) return 1;
+   free(inbuf);  free(outbuf);
++  return 0;
+ }
