@@ -156,23 +156,32 @@ volume. It leaves the original gitlink directory empty. This option and
 `--no-checkout` go before PATH. A credential scoped to the parent will
 fail the URL check for a different submodule URL.
 
-The download callback holds up to 128 MiB of upload-pack response data
-in 1 MiB chunks. The guest streams the checked pack to disk through
-`srv_file_stream` to exceed the regular buffered write limit. Each pack
-is limited to 250,000 objects, 32 MiB per inflated input or reconstructed
-delta result, and 8 GiB of aggregate expansion. Other HTTP bodies,
-including pushes, retain the 16 MiB limit. Large fetches can leave
-overlapping packs. Automatic repacking is disabled. Guest memory,
-individual file limits and exFAT's 8,192 entries per mount still apply.
-Only use repositories and servers you control or explicitly trust.
+The client checks the upload-pack prelude and writes the pack to a
+temporary file in the object store using an 8 MiB buffer and 64 KiB
+appends. A partial or interrupted anonymous download can restart twice
+on a fresh verified TLS connection, with all previous bytes discarded.
+The client never retries a push. Git's strict index-pack pass reads
+the file, checks its objects and trailer, rejects extra bytes and
+publishes the verified pack and index. The pack window defaults are
+8 MiB per window and 32 MiB total. Large regular checkouts stream
+from Git's object reader into exclusive SrvrOS append streams. The
+converted-buffer fallback also uses the stream API for large output.
+
+There is no fixed HTTPS pack, object count or expanded-byte budget in
+this profile. Available storage, Git's format constraints, the guest
+address space and exFAT's 8,192 entries per mount still apply. Delta
+reconstruction and some filters need memory proportional to object
+size. Discovery, push bodies and push responses retain their 16 MiB
+limit. Fetches may leave overlapping packs. Automatic repacking is
+disabled. Use only trusted repositories and servers.
 
 From the SrvrOS root run `python3 tools/test_git_https.py` for the Linux
 interoperability test with host libcurl, a temporary CA and a private
 loopback Git server. It checks the local and server histories, failed
 certificate checks, credential scope and format errors, a denied write,
-single and double flushes, unexpected trailing data, a stale push, a pack
-over 16 MiB and an older pinned submodule on two paths. The native smoke
-test uses the guest-compiled libraries and performs a reboot check.
+single and double flushes, unexpected trailing data, a stale push,
+interrupted transfers, two 65 MiB blobs in a pack over 128 MiB and an
+older pinned submodule on two paths. The native smoke test uses the guest-compiled libraries and performs a reboot check.
 
 ### Native HTTPS validation
 
@@ -190,3 +199,12 @@ See `docs/git-https.md` in the SrvrOS workspace for the pins, local
 source adaptations and repeatable QEMU test.
 This used SrvrOS `ed685b4dd9d28e80218e28a98715251a8b56b89a` and SrvrPorts
 `d1868d11259b5c72c0c93de617ab3ff37a00906a` with local development changes.
+
+
+The streaming build repeated the GitHub test with merged SrvrOS
+`3f191f990`, SrvrApps `6815962` and SrvrPorts `9ee4162`. It downloaded
+a 155,307,064-byte SrvrPorts pack and the guest verified the GCC,
+GDB and Python checkout blob IDs. All 11,296 working files across
+the seven repositories matched their committed blobs after shutdown.
+The guest exported a complete 208 MiB image and it passed an offline
+UEFI desktop boot in a separate VM.

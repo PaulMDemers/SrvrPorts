@@ -23,12 +23,11 @@
 #include "tree-walk.h"
 #include "submodule-config.h"
 #include "remote.h"
-#include "write-or-die.h"
+#include "odb/streaming.h"
 #include "srvr-https.h"
 #include <curl/curl.h>
 
 #define MAX_TRANSFER (16u * 1024 * 1024)
-#define MAX_INFLATED (8ull * 1024 * 1024 * 1024)
 #define MAX_BRANCH 128
 #define UPLOAD "git-upload-pack"
 #define RECEIVE "git-receive-pack"
@@ -121,63 +120,156 @@ done:
     if (!ok) die("invalid HTTPS credential or repository URL mismatch");
 }
 
-/* Keep chunks stable during the indexer's random-access delta pass.
- * The SDK cannot grow a contiguous strbuf by copying an entire large pack. */
-#define CHUNK (1024u * 1024)
-#define MAX_PACK (128u * CHUNK)
-static unsigned char *chunks[MAX_PACK / CHUNK];
-static size_t received, cursor, inflated;
+/* The smart HTTP response starts with a pkt-line and then a full pack.
+ * Keep only one append buffer. index-pack reads the same temporary file,
+ * verifies it and installs it under its hash in the object store. */
+#ifdef __srvros__
+#include <srvros/sys.h>
+#define IO_CHUNK SRV_FILE_STREAM_CHUNK
+#else
+#define IO_CHUNK 65536u
+#endif
+#define PRELUDE "0008NAK\n"
+static size_t received, buffered;
+static unsigned char block[IO_CHUNK];
+#define BATCH_SIZE (8u << 20)
+static unsigned char *batch;
+static long incoming = -1;
+char *srvr_pack_path;
+off_t srvr_pack_size;
+
+#ifdef __srvros__
+static long stream_call(unsigned op, long handle, const char *path, unsigned mode,
+                        const void *data, size_t len)
+{
+    struct srv_file_stream_request req = {
+        .version = SRV_FILE_STREAM_VERSION, .size = sizeof(req), .operation = op,
+        .handle = handle, .path = (uintptr_t)path, .mode = mode,
+        .buffer = (uintptr_t)data, .length = len
+    };
+    return srv_file_stream(&req);
+}
+#endif
+
+static int append_block(long h, const void *data, size_t len)
+{
+#ifdef __srvros__
+    return stream_call(SRV_FILE_STREAM_APPEND, h, NULL, 0, data, len) == (long)len ? 0 : -1;
+#else
+    return write_in_full(h, data, len) == (ssize_t)len ? 0 : -1;
+#endif
+}
+
+static int finish_file(long h, int success)
+{
+#ifdef __srvros__
+    if (success && stream_call(SRV_FILE_STREAM_SYNC, h, NULL, 0, NULL, 0) < 0)
+        success = 0;
+    if (stream_call(SRV_FILE_STREAM_CLOSE, h, NULL, 0, NULL, 0) < 0)
+        success = 0;
+#else
+    if (success && fsync(h)) success = 0;
+    if (close(h)) success = 0;
+#endif
+    return success ? 0 : -1;
+}
+
+static void discard_incoming(void)
+{
+    if (incoming >= 0) finish_file(incoming, 0);
+    if (srvr_pack_path) unlink(srvr_pack_path);
+    incoming = -1;
+    FREE_AND_NULL(srvr_pack_path);
+    received = buffered = 0;
+}
+
+static void start_incoming(void)
+{
+    struct strbuf path = STRBUF_INIT;
+    int fd = odb_mkstemp(the_repository->objects, &path, "pack/tmp_pack_XXXXXX");
+#ifdef __srvros__
+    /* CREATE_APPEND is exclusive. Hand off the unique placeholder name. */
+    if (close(fd) || unlink(path.buf)) die_errno("cannot prepare pack file");
+    incoming = stream_call(SRV_FILE_STREAM_CREATE_APPEND, 0, path.buf, 0600, NULL, 0);
+    if (incoming < 0) die("cannot create pack stream (%ld)", incoming);
+#else
+    incoming = fd;
+#endif
+    srvr_pack_path = strbuf_detach(&path, NULL);
+}
+
+static void flush_batch(void)
+{
+    for (size_t pos = 0; pos < buffered; pos += IO_CHUNK) {
+        size_t n = buffered - pos;
+        if (n > IO_CHUNK) n = IO_CHUNK;
+        if (append_block(incoming, batch + pos, n)) die("short pack write");
+    }
+    buffered = 0;
+}
 
 static size_t receive_pack(char *data, size_t size, size_t count, void *ctx)
 {
-    if (size && count > (MAX_PACK - received) / size) return 0;
+    if (size && count > (SIZE_MAX - received) / size) return 0;
     size_t left = size * count;
+    while (left && received < sizeof(PRELUDE)-1) {
+        if (*data++ != PRELUDE[received]) return 0;
+        received++;
+        left--;
+    }
     while (left) {
-        size_t offset = received % CHUNK, n = CHUNK - offset;
-        unsigned char **slot = &chunks[received / CHUNK];
-        if (!offset) *slot = xmalloc(CHUNK);
+        size_t n = BATCH_SIZE - buffered;
         if (n > left) n = left;
-        memcpy(*slot + offset, data, n);
-        data += n;
+        memcpy(batch + buffered, data, n);
+        buffered += n;
         received += n;
+        data += n;
         left -= n;
-        if (!(received % (8 * CHUNK)))
-            fprintf(stderr, "Received %lu MiB\n", (unsigned long)(received / CHUNK));
+        if (buffered == BATCH_SIZE) {
+            flush_batch();
+            size_t bytes = received - (sizeof(PRELUDE)-1);
+            fprintf(stderr, "Received %lu MiB\n", (unsigned long)(bytes >> 20));
+        }
     }
     return size * count;
 }
 
-ssize_t srvr_pack_pread(void *buf, size_t count, off_t offset)
+#ifdef __srvros__
+/* Stream filtered checkout data directly, including sparse zero ranges.
+ * For non-streaming filters Git supplies the converted buffer instead. */
+int srvr_checkout(const char *path, unsigned mode, struct odb_stream *st,
+                  const char *data, size_t len)
 {
-    /* The protocol's 0008NAK newline precedes the pack. */
-    if (offset < 0 || (size_t)offset > received - 8) return -1;
-    size_t pos = offset + 8;
-    if (count > received - pos) count = received - pos;
-    for (size_t i = 0; i < count;) {
-        size_t n = CHUNK - pos % CHUNK;
-        if (n > count - i) n = count - i;
-        memcpy((char *)buf + i, chunks[pos / CHUNK] + pos % CHUNK, n);
-        i += n;
-        pos += n;
+    long h = stream_call(SRV_FILE_STREAM_CREATE_APPEND, 0, path,
+                         (mode & 0100) ? 0777 : 0666, NULL, 0);
+    int ok = h >= 0;
+    while (ok) {
+        size_t n;
+        if (st) {
+            ssize_t got = odb_stream_read(st, block, sizeof(block));
+            if (got <= 0) {
+                ok = got == 0;
+                break;
+            }
+            data = (const char *)block;
+            n = got;
+        } else {
+            if (!len) break;
+            n = len > sizeof(block) ? sizeof(block) : len;
+            len -= n;
+        }
+        if (append_block(h, data, n)) ok = 0;
+        data += n;
     }
-    return count;
+    if (st && odb_stream_close(st)) ok = 0;
+    if (h < 0) return -1;
+    if (finish_file(h, ok)) {
+        unlink(path);
+        return -1;
+    }
+    return 0;
 }
-
-ssize_t srvr_pack_read(void *buf, size_t count)
-{
-    ssize_t n = srvr_pack_pread(buf, count, cursor);
-    if (n > 0) cursor += n;
-    return n;
-}
-
-size_t srvr_pack_remaining(void) { return received - 8 - cursor; }
-
-void srvr_pack_limit(unsigned long size)
-{
-    if (size > 32u * CHUNK || size > MAX_INFLATED - inflated)
-        die("HTTPS pack exceeds object limits");
-    inflated += size;
-}
+#endif
 
 static size_t collect(char *data, size_t size, size_t count, void *ctx)
 {
@@ -229,9 +321,22 @@ static void request(struct remote_tip *r, const char *service,
         SET(POSTFIELDSIZE, (long)body->len);
         SET(POSTFIELDS, body->buf);
     }
-#undef SET
     authenticate(curl, r->url);
-    rc = curl_easy_perform(curl);
+    /* A public, read-only want can be repeated on a new connection.
+     * Never combine bytes from two responses or retry a push. */
+    for (int attempt = 1; ; attempt++) {
+        rc = curl_easy_perform(curl);
+        if (out || strcmp(service, UPLOAD) || getenv("SRVR_GIT_CREDENTIAL_FILE") ||
+            attempt >= 3 || !received ||
+            (rc != CURLE_PARTIAL_FILE && rc != CURLE_RECV_ERROR))
+            break;
+        fprintf(stderr, "Interrupted after %lu bytes, restarting download\n",
+                (unsigned long)received);
+        discard_incoming();
+        start_incoming();
+        SET(FRESH_CONNECT, 1L);
+    }
+#undef SET
     if (rc != CURLE_OK) die("HTTPS request failed after %lu bytes: %s",
         (unsigned long)(out ? out->len : received),
         *detail && !getenv("SRVR_GIT_CREDENTIAL_FILE") ? detail : curl_easy_strerror(rc));
@@ -330,48 +435,6 @@ static void discover(struct remote_tip *r, const char *service)
     strbuf_release(&response);
 }
 
-#ifdef __srvros__
-#include <srvros/sys.h>
-static long pack_stream(unsigned op, long handle, const char *path, void *data, size_t len)
-{
-    struct srv_file_stream_request req = {
-        .version = SRV_FILE_STREAM_VERSION, .size = sizeof(req), .operation = op,
-        .handle = handle, .path = (uintptr_t)path, .buffer = (uintptr_t)data, .length = len
-    };
-    if (op == SRV_FILE_STREAM_CREATE_APPEND) req.mode = 0600;
-    long result = srv_file_stream(&req);
-    if (result < 0) die("pack stream operation %u failed (%ld)", op, result);
-    return result;
-}
-#endif
-
-void srvr_pack_write(int fd, const void *buf, size_t len)
-{
-#ifndef __srvros__
-    write_or_die(fd, buf, len);
-#endif
-}
-
-void srvr_pack_publish(const char *path)
-{
-#ifdef __srvros__
-    /* Git created an exclusive empty placeholder. The streaming API
-     * requires a new path and owns its own handle until the close. */
-    if (unlink(path)) die_errno("cannot prepare pack stream");
-    long h = pack_stream(SRV_FILE_STREAM_CREATE_APPEND, 0, path, NULL, 0);
-    for (size_t pos = 8; pos < received;) {
-        size_t n = CHUNK - pos % CHUNK;
-        if (n > SRV_FILE_STREAM_CHUNK) n = SRV_FILE_STREAM_CHUNK;
-        if (n > received - pos) n = received - pos;
-        if (pack_stream(SRV_FILE_STREAM_APPEND, h, NULL, chunks[pos / CHUNK] + pos % CHUNK, n) != n)
-            die("short pack write");
-        pos += n;
-    }
-    pack_stream(SRV_FILE_STREAM_SYNC, h, NULL, NULL, 0);
-    pack_stream(SRV_FILE_STREAM_CLOSE, h, NULL, NULL, 0);
-#endif
-}
-
 static void download(struct remote_tip *r)
 {
     struct strbuf line = STRBUF_INIT, body = STRBUF_INIT;
@@ -381,12 +444,20 @@ static void download(struct remote_tip *r)
     strbuf_addf(&line, "want %s\n", oid_to_hex(&r->id));
     put_packet(&body, &line);
     strbuf_addstr(&body, "00000009done\n");
+    batch = xmalloc(BATCH_SIZE);
+    atexit(discard_incoming);
+    start_incoming();
     request(r, UPLOAD, &body, NULL);
-    if (received < 40 || memcmp(chunks[0], "0008NAK\nPACK", 12))
-        die("expected full Git pack after NAK");
-    fprintf(stderr, "Indexing %lu bytes\n", (unsigned long)(received - 8));
+    if (received < 40) die("incomplete Git pack");
+    flush_batch();
+    free(batch);
+    long handle = incoming;
+    incoming = -1;
+    if (finish_file(handle, 1)) die("cannot finish pack file");
+    srvr_pack_size = received - (sizeof(PRELUDE)-1);
+    fprintf(stderr, "Indexing %lu bytes\n", (unsigned long)srvr_pack_size);
     if (cmd_index_pack(3, args, NULL, the_repository)) die("cannot index HTTPS pack");
-    for (size_t i = 0; i < received; i += CHUNK) free(chunks[i / CHUNK]);
+    FREE_AND_NULL(srvr_pack_path);
     odb_reprepare(the_repository->objects);
     strbuf_release(&line);
     strbuf_release(&body);
