@@ -1,0 +1,299 @@
+--- a/include/cmath
++++ b/include/cmath
+@@ -54,7 +54,6 @@
+ 	using ::atan2;
+ 	using ::ceil;
+ 	using ::cos;
+-	using ::cosh;
+ 	using ::exp;
+ 	using ::fabs;
+ 	using ::floor;
+@@ -66,10 +65,8 @@
+ 	using ::modf;
+ 	using ::pow;
+ 	using ::sin;
+-	using ::sinh;
+ 	using ::sqrt;
+ 	using ::tan;
+-	using ::tanh;
+ 
+ #ifndef __CORRECT_ISO_CPP_MATH_H_PROTO
+ 	inline float abs  (float x){
+@@ -93,9 +90,6 @@
+ 	inline float cos  (float x){
+ 		return cosf(x);
+ 	}
+-	inline float cosh (float x){
+-		return coshf(x);
+-	}
+ 	inline float exp  (float x){
+ 		return expf(x);
+ 	}
+@@ -134,9 +128,6 @@
+ 	inline float sin  (float x){
+ 		return sinf(x);
+ 	}
+-	inline float sinh (float x){
+-		return sinhf(x);
+-	}
+ 	inline float sqrt (float x){
+ 		return sqrtf(x);
+ 	}
+--- a/include/cstdio
++++ b/include/cstdio
+@@ -16,6 +16,7 @@
+ */
+ 
+ #include <stdio.h>
++#include <unistd.h>
+ #include <basic_definitions>
+ 
+ #ifndef __HEADER_CSTDIO
+@@ -47,13 +48,8 @@
+ 	using ::fwrite;
+ 	using ::getc;
+ 	using ::getchar;
+-#if __cplusplus <= 201103L
+-	// LWG 2249
+-	using ::gets;
+-#endif
+ 	using ::perror;
+ 	using ::printf;
+-	using ::putc;
+ 	using ::putchar;
+ 	using ::puts;
+ 	using ::remove;
+@@ -71,7 +67,6 @@
+ 	using ::ungetc;
+ 	using ::vfprintf;
+ 	using ::vprintf;
+-	using ::vsprintf;
+ }
+ 
+ 
+--- a/include/ctime
++++ b/include/ctime
+@@ -71,8 +71,6 @@
+   using ::difftime;
+   using ::mktime;
+   using ::time;
+-  using ::asctime;
+-  using ::ctime;
+   using ::gmtime;
+   using ::localtime;
+   using ::strftime;
+--- a/include/vector
++++ b/include/vector
+@@ -267,9 +267,8 @@
+ 		template <class InputIterator> _UCXXEXPORT
+ 			void _insert_from_iterator(iterator position, InputIterator first, InputIterator last)
+ 		{
+-			T temp;
+ 			while(first !=last){
+-				temp = *first;
++				T temp(*first);
+ 				position = insert(position, temp);
+ 				++position;
+ 				++first;
+--- a/src/ios.cpp
++++ b/src/ios.cpp
+@@ -187,3 +187,18 @@
+ 
+ 
+ 
++
++/* Emit the addressable constants for the SDK -fno-weak profile. */
++#include <ios>
++#include <string>
++namespace std {
++const ios_base::openmode ios_base::app;
++const ios_base::openmode ios_base::ate;
++const ios_base::openmode ios_base::binary;
++const ios_base::openmode ios_base::in;
++const ios_base::openmode ios_base::out;
++const ios_base::openmode ios_base::trunc;
++template <class C, class T, class A>
++const typename basic_string<C, T, A>::size_type basic_string<C, T, A>::npos;
++template const string::size_type string::npos;
++}
+--- a/include/string
++++ b/include/string
+@@ -82,7 +82,7 @@
+ 		if(n == npos){
+ 			__throw_out_of_range();
+ 		}
+-		if (*s > 0){
++		if (n > 0){
+ 			resize(n);
+ 			Tr::copy(vector<Ch, A>::data, s, vector<Ch, A>::elements);
+ 		}
+@@ -108,13 +108,7 @@
+ 	_UCXXEXPORT basic_string& operator=(const basic_string& str);	//Below
+ 
+ 	_UCXXEXPORT basic_string& operator=(const Ch* s){
+-		vector<Ch, A>::clear();
+-		if(s!=0){
+-			size_type len = Tr::length(s);
+-			resize(len);
+-			Tr::copy( vector<Ch, A>::data, s, len);
+-		}
+-		return *this;
++		return assign(s, s ? Tr::length(s) : 0);
+ 	}
+ 
+ 	_UCXXEXPORT basic_string& operator=(Ch c){
+@@ -207,8 +201,14 @@
+ 	}
+ 
+ 	_UCXXEXPORT basic_string& assign(const Ch* s, size_type n){
+-		resize(n);
+-		Tr::copy(vector<Ch, A>::data, s, n);
++		// The source can point into this string, including its own c_str().
++		if(n > length()){
++			resize(n);
++			Tr::copy(vector<Ch, A>::data, s, n);
++		}else{
++			if(n) Tr::move(vector<Ch, A>::data, s, n);
++			resize(n);
++		}
+ 		return *this;
+ 	}
+ 
+@@ -411,7 +411,7 @@
+ 	}
+ 
+ 	_UCXXEXPORT const Ch* data() const{
+-		return vector<Ch, A>::data;
++		return c_str();
+ 	}
+ 	_UCXXEXPORT allocator_type get_allocator() const{
+ 		return vector<Ch, A>::a;
+--- a/include/char_traits
++++ b/include/char_traits
+@@ -86,7 +86,7 @@
+ 		}
+ 
+ 		inline static int compare(const char_type* s1, const char_type* s2, size_t n){
+-			return strncmp(s1, s2, n);
++			return memcmp(s1, s2, n);
+ 		}
+ 
+ 		inline static size_t length(const char_type* s){
+--- a/include/fstream
++++ b/include/fstream
+@@ -362,7 +362,7 @@
+ 					return traits::eof();
+ 				}
+ 				basic_streambuf<charT,traits>::pbump(-retval);
+-				fprintf(stderr, "***** Did not write the full buffer out.  Should be: %d, actually: %d\n",
++				fprintf(stderr, "***** Did not write the full buffer out.  Should be: %zu, actually: %zu\n",
+ 					 totalChars, retval);
+ 			}else{
+ 				basic_streambuf<charT,traits>::pbump(-r);
+--- a/include/istream
++++ b/include/istream
+@@ -380,7 +380,7 @@
+ 		int_type retval = basic_ios<charT, traits>::mstreambuf->sgetc();
+ 		if(retval == traits::eof()){
+ 			count_last_ufmt_input = 0;
+-			basic_ios<charT,traits>::setstate(ios_base::eofbit);
++			basic_ios<charT,traits>::setstate(ios_base::eofbit | ios_base::failbit);
+ 		}else{
+ 			count_last_ufmt_input = 1;
+ 			basic_ios<charT, traits>::mstreambuf->sbumpc();
+--- a/include/associative_base
++++ b/include/associative_base
+@@ -74,7 +74,7 @@
+ 	typedef typename std::reverse_iterator<const_iterator>		const_reverse_iterator;
+ 
+ 
+-	explicit __base_associative(const Compare& comp, const Allocator& A, const key_type (*v_to_k)(const value_type))
++	explicit __base_associative(const Compare& comp, const Allocator& A, const key_type& (*v_to_k)(const value_type&))
+ 		: c(comp), value_to_key(v_to_k) { }
+ protected:
+ 	__base_associative(const associative_type& x)
+@@ -227,7 +227,7 @@
+ 	Compare c;
+ 	std::list<value_type> backing;
+ 
+-	const key_type (*value_to_key)(const value_type);
++	const key_type& (*value_to_key)(const value_type&);
+ 
+ };
+ 
+@@ -495,7 +495,7 @@
+ 	using base::operator==;
+ 	using base::operator!=;
+ 
+-	explicit __single_associative(const Compare& comp, const Allocator& A, const key_type (*v_to_k)(const value_type))
++	explicit __single_associative(const Compare& comp, const Allocator& A, const key_type& (*v_to_k)(const value_type&))
+ 		: base(comp, A, v_to_k) { }
+ 
+ 	template <class InputIterator> __single_associative(
+@@ -503,7 +503,7 @@
+ 		InputIterator last,
+ 		const Compare& comp,
+ 		const Allocator& A,
+-		const key_type (*v_to_k)(const value_type)
++		const key_type& (*v_to_k)(const value_type&)
+ 	) : base(comp, A, v_to_k) {
+ 		insert(first, last);
+ 	}
+@@ -589,7 +589,7 @@
+ 	using base::operator==;
+ 
+ 
+-	explicit __multi_associative(const Compare& comp, const Allocator& A, const key_type (*v_to_k)(const value_type))
++	explicit __multi_associative(const Compare& comp, const Allocator& A, const key_type& (*v_to_k)(const value_type&))
+ 		: base(comp, A, v_to_k) { }
+ 
+ 	template <class InputIterator> __multi_associative(
+@@ -597,7 +597,7 @@
+ 		InputIterator last,
+ 		const Compare& comp,
+ 		const Allocator& A,
+-		const key_type (*v_to_k)(const value_type)
++		const key_type& (*v_to_k)(const value_type&)
+ 	) : base(comp, A, v_to_k) {
+ 		insert(first, last);
+ 	}
+--- a/include/map
++++ b/include/map
+@@ -96,7 +96,7 @@
+ 	typedef typename base::reverse_iterator					reverse_iterator;
+ 	typedef typename base::const_reverse_iterator				const_reverse_iterator;
+ 
+-	static const key_type v_t_k(const value_type v){
++	static const key_type& v_t_k(const value_type& v){
+ 		return v.first;
+ 	}
+ 
+@@ -176,7 +176,7 @@
+ 	typedef typename base::reverse_iterator					reverse_iterator;
+ 	typedef typename base::const_reverse_iterator				const_reverse_iterator;
+ 
+-	static const key_type v_t_k(const value_type v){
++	static const key_type& v_t_k(const value_type& v){
+ 		return v.first;
+ 	}
+ 
+--- a/include/set
++++ b/include/set
+@@ -73,7 +73,7 @@
+ 
+ //	using base::value_compare;
+ 
+-	static const key_type v_t_k(const value_type v){
++	static const key_type& v_t_k(const value_type& v){
+ 		return v;
+ 	}
+ 
+@@ -141,7 +141,7 @@
+ 	typedef typename base::reverse_iterator				reverse_iterator;
+ 	typedef typename base::const_reverse_iterator			const_reverse_iterator;
+ 
+-	static const key_type v_t_k(const value_type v){
++	static const key_type& v_t_k(const value_type& v){
+ 		return v;
+ 	}
+ 

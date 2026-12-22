@@ -1,0 +1,44 @@
+--- a/src/output.c
++++ b/src/output.c
+@@ -26,9 +26,9 @@
+ #include <filename.h>
+ #include <get-errno.h>
+ #include <quotearg.h>
+-#include <spawn-pipe.h>
++pid_t spawn_m4 (const char *, char **, int [2]);
+ #include <timevar.h>
+-#include <wait-process.h>
++void wait_m4 (pid_t);
+ 
+ #include "complain.h"
+ #include "files.h"
+@@ -602,8 +602,7 @@
+     aver (i <= ARRAY_CARDINALITY (argv));
+ 
+     /* The ugly cast is because gnulib gets the const-ness wrong.  */
+-    pid = create_pipe_bidi ("m4", m4, (char **)(void*)argv, false, true,
+-                            true, filter_fd);
++    pid = spawn_m4 (m4, (char **)(void *) argv, filter_fd);
+   }
+ 
+   free (m4sugar);
+@@ -629,7 +628,7 @@
+     aver (feof (in));
+     xfclose (in);
+   }
+-  wait_subprocess (pid, "m4", false, false, true, true, NULL);
++  wait_m4 (pid);
+   timevar_pop (TV_M4);
+ }
+ 
+--- a/src/uniqstr.c
++++ b/src/uniqstr.c
+@@ -66,7 +66,7 @@
+ 
+   char res[length + 1];
+   va_start (args, format);
+-  vsprintf (res, format, args);
++  vsnprintf (res, length + 1, format, args);
+   va_end (args);
+   return uniqstr_new (res);
+ }

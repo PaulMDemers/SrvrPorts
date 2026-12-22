@@ -38,3 +38,30 @@ alias refusal, temporary files, paths, realtime and basic I/O failures. The
 matched OS harness `tools/sqlite_cli_smoke.py` checks CSV import/export, scripts,
 transactions, restrictions, two-boot reopen and filesystem allocation. Build
 its diagnostic first with `make build/userspace/sqlite-vfs-test.elf`.
+
+## Native build
+
+From the OS root `python3 ports/srvros/sqlite/guest.py DEST` stages the
+vendored public-domain SQLite 3.53.1 amalgamation and upstream shell
+(see upstream/sqlite/README.srvros for the release archive checksum).
+It uses the VFS and shell wrapper from this directory and the same flags
+as build.mk. The guest adaptation adds TinyCC-compatible float infinity
+and NaN definitions and adjusts the shell's include path. No generated
+object file or prebuilt database is needed.
+
+In DEST in SrvrOS run `sh build.sh`, then
+`./sqlite3 :memory: 'select 6*7;'`. The result should be 42. The 9.5 MB
+amalgamation requires a workcc built with large translation unit support
+(`SRVROS_BIG_HEAP` when compiling libtcc.c) to keep large compiler buffers
+out of the bounded process heap. The script compiles the engine first,
+then links the shell and VFS. Run
+`sh ports/srvros/sqlite/test-guest-stage.sh` to verify host compilation,
+rollback, reopen and the shell's ATTACH restriction on Linux. Tests on
+Linux do not establish exFAT behavior.
+
+In SrvrOS under QEMU, `/devkit/sdk/sqlite/test.sh` used the large-heap
+developer compiler to build and install the shell. One invocation
+created `test.db` and inserted 42. A second invocation reopened the file
+and selected the row, printing `42` followed by `DEVKIT_SQLITE_OK`.
+This checks a same-boot reopen on exFAT. Run the script on a fresh
+volume because it expects the table to be absent.

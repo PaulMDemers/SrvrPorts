@@ -1,0 +1,33 @@
+#define PACKAGE "sed"
+#define VERSION "4.1.5"
+#define SED_FEATURE_VERSION "4.1"
+#define HAVE_UNISTD_H 1
+#define HAVE_FCNTL_H 1
+#define HAVE_STDIO_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_STRCHR 1
+#define HAVE_STRTOUL 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_SYS_STAT_H 1
+#define HAVE_ISBLANK 1
+#define HAVE_ALLOCA_H 1
+#define HAVE_GETLINE 1
+#define HAVE_MKSTEMP 1
+#define HAVE_STRERROR 1
+#define HAVE_STDBOOL_H 1
+#define HAVE_WCHAR_H 1
+#define STDC_HEADERS 1
+#define regcomp sed_regcomp
+#define regexec sed_regexec
+#define regerror sed_regerror
+#define regfree sed_regfree
+#ifdef __TINYC__
+#define getopt sed_getopt
+#define optind sed_optind
+#define optarg sed_optarg
+#define opterr sed_opterr
+#define optopt sed_optopt
+#endif
+#define HAVE_VPRINTF 1
+#define VOID void

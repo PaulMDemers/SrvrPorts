@@ -1,0 +1,22 @@
+GNU Compiler Collection 4.2.4
+=============================
+
+Unmodified release components imported on 2026-12-21 from
+
+  https://ftp.gnu.org/gnu/gcc/gcc-4.2.4/gcc-core-4.2.4.tar.bz2
+  https://ftp.gnu.org/gnu/gcc/gcc-4.2.4/gcc-g++-4.2.4.tar.bz2
+
+The SHA-512 pins in ../../srvros/gcc/guest.py match the release list at
+https://gcc.gnu.org/pub/gcc/releases/gcc-4.2.4/sha512.sum . The import
+checked digests, without a detached signature check.
+
+SHA-256 for local comparisons
+
+cfc9e7e14966097d24d510cfd905515e8f7464ab5379a50698ae3d88e1f7a532  gcc-core-4.2.4.tar.bz2
+afdb525e6c93aed4da2ee19b9e4e4896cf6f1a7590621cce640f6310d98c083f  gcc-g++-4.2.4.tar.bz2
+
+Keep the original copyright and license notices in the archives. The
+compiler includes GPLv3-or-later components. Library code and headers
+have their own notices and exceptions. See the COPYING* files and
+individual source files. Build steps, generated files and all SrvrOS
+adaptations are in ../../srvros/gcc/ .

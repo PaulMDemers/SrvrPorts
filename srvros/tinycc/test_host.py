@@ -1,0 +1,112 @@
+"""Cross-compile with the same driver and SDK. Never execute target ELF on the host."""
+from pathlib import Path
+import platform
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def check_elf(path):
+    data = path.read_bytes()
+    ident, kind, machine, _, pc, phoff, _, _, _, stride, count = struct.unpack_from('<16sHHIQQQIHHH', data)
+    check(ident[:7] == b'\x7fELF\x02\x01\x01' and (kind, machine) == (2, 62), 'expected x86-64 ELF')
+    check((stride, count) == (56, 3), 'unexpected program headers')
+    text, data_seg, tls = [struct.unpack_from('<IIQQQQQQ', data, phoff + i * stride) for i in range(count)]
+    check(text[:2] == (1, 5) and data_seg[:2] == (1, 6), 'expected RX + RW segments')
+    check(text[3] <= pc < text[3] + text[5], 'entry outside text')
+    for _, _, offset, va, _, size, memory, align in (text, data_seg):
+        check(offset + size <= len(data) and size <= memory, 'truncated load')
+        check(align == 4096 and (va - offset) % align == 0, 'bad alignment')
+    check(tls[0] == 7 and tls[5] == 0 and 0 < tls[6] <= 4096, 'bad TLS')
+
+
+with tempfile.TemporaryDirectory() as directory:
+    tmp = Path(directory)
+    cc = sys.argv[1]
+    obj = tmp / 'hello.o'
+    app = tmp / 'hello'
+    subprocess.run([cc, '-c', '-o', obj, 'examples/hello-bundle/hello.c'], check=True)
+    subprocess.run([cc, '-o', app, obj], check=True)
+    check_elf(app)
+    subprocess.run([cc, '-o', app, 'examples/hello-bundle/hello.c'], check=True)
+    check_elf(app)
+    original = app.read_bytes()
+    alias = tmp / 'alias.o'
+    alias.hardlink_to(obj)
+    check(subprocess.run([cc, '-o', alias, obj], capture_output=True).returncode == 1, 'input alias')
+    alias.unlink()
+    for source in ('int main({', 'extern int missing(void); int main(void) {return missing();}'):
+        bad = tmp / 'bad.c'
+        bad.write_text(source)
+        result = subprocess.run([cc, '-o', app, bad], capture_output=True)
+        check(result.returncode == 1 and app.read_bytes() == original, 'failure handling')
+    check(set(tmp.iterdir()) == {obj, app, bad}, 'temporary output left behind')
+    # Exercise the assembly-to-C language switch and explicit runtime link.
+    asm = tmp / 'answer.S'
+    asm.write_text('.text\n.global answer\nanswer:\n mov $42,%eax\n ret\n')
+    source = tmp / 'probe.c'
+    source.write_text('extern int answer(void); int main(void) { return answer() != 42; }')
+    combined = tmp / 'combined.o'
+    subprocess.run([cc, '-r', '-o', combined, asm, source], check=True)
+    check(combined.read_bytes()[16:20] == b'\x01\0\x3e\0', 'expected relocatable object')
+    check(subprocess.run([cc, '-nostdlib', '-o', app, combined], capture_output=True).returncode != 0,
+          'implicit runtime in freestanding link')
+    check(app.read_bytes() == original, 'failed explicit link replaced output')
+    runtime = Path(cc).parent / 'sdk/runtime.o'
+    subprocess.run([cc, '-nostdlib', '-o', app, combined, runtime], check=True)
+    check_elf(app)
+    # An indexed library pulls only referenced members. Including poison.o
+    # would cause an unresolved reference even though answer() is available.
+    implementation = tmp / 'long-name-for-archive-member.o'
+    poison = tmp / 'poison.o'
+    archive = tmp / 'libanswer.a'
+    subprocess.run([cc, '-c', '-o', implementation, asm], check=True)
+    bad.write_text('extern int missing(void); int unused(void) { return missing(); }')
+    subprocess.run([cc, '-c', '-o', poison, bad], check=True)
+    subprocess.run(['ar', 'rcs', archive, poison, implementation], check=True)
+    for flags in ([archive], ['-L', tmp, '-lanswer'], ['-lanswer', '-L' + str(tmp)]):
+        subprocess.run([cc, '-o', app, source, *flags], check=True)
+        check_elf(app)
+    original = app.read_bytes()
+    for flags in ([source, '-lmissing'], [archive, source], [source, '-L', tmp, '-lanswer', '-o', archive]):
+        result = subprocess.run([cc, '-o', app, *flags], capture_output=True)
+        check(result.returncode and app.read_bytes() == original, 'failed archive link replaced output')
+    result = subprocess.run([cc, '-o', archive, source, '-L', tmp, '-lanswer'], capture_output=True)
+    check(result.returncode == 1 and archive.read_bytes().startswith(b'!<arch>'), 'library alias')
+    # A member selected late in the table needs one already passed.
+    caller = tmp / 'caller.c'
+    caller.write_text('extern int answer(void); int call(void) {return answer();}')
+    subprocess.run([cc, '-c', '-o', tmp/'caller.o', caller], check=True)
+    subprocess.run(['ar', 'rcs', archive, tmp/'caller.o'], check=True)
+    source.write_text('extern int call(void); int main(void) {return call() != 42;}')
+    subprocess.run([cc, '-o', app, source, archive], check=True)
+    check_elf(app)
+    original = app.read_bytes()
+    archive.write_bytes(archive.read_bytes()[:69])
+    result = subprocess.run([cc, '-o', app, source, archive], capture_output=True)
+    check(result.returncode == 1 and app.read_bytes() == original, 'truncated index')
+    if sys.platform.startswith("linux") and platform.machine() == "x86_64":
+        fixture = Path(__file__).with_name("test_sse.s")
+        encodings = []
+        for assembler in (["as", "--64"], [cc, "-c"]):
+            subprocess.run([*assembler, "-o", obj, fixture], check=True)
+            binary = tmp / "sse.bin"
+            subprocess.run(["objcopy", "-O", "binary", "-j", ".text", obj, binary], check=True)
+            encodings.append(binary.read_bytes())
+        check(encodings[0] and encodings[0] == encodings[1], "SSE and REX encodings")
+        fixture = Path(__file__).with_name("test_align.s")
+        subprocess.run([cc, "-c", "-o", obj, fixture], check=True)
+        for section, expected in [
+            (".text", bytes.fromhex("31c0") + bytes([0x90])*30 + bytes([0xc3]) +
+                      bytes([0xcc])*7 + bytes(3)),
+            (".data", bytes([42]) + bytes(7) + bytes([43])),
+        ]:
+            subprocess.run(["objcopy", "-O", "binary", "-j", section, obj, binary], check=True)
+            check(binary.read_bytes() == expected, "assembler alignment in " + section)
+    print('Native cc host checks passed')

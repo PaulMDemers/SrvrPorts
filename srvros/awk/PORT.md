@@ -31,3 +31,27 @@ and stdio behavior is bounded by the SrvrOS runtime; full POSIX behavior is not 
 `sh ports/srvros/awk/test-host.sh` compares two fresh preparation manifests,
 checks modified-input refusal in a temporary clone, and runs a native smoke build;
 it does not establish target compatibility or full upstream regression coverage.
+
+
+## Native build
+
+`python3 ports/srvros/awk/guest.py DEST` stages the same pinned source
+adaptations as the regular port without invoking a host parser generator
+or compiler. Stage byacc in a sibling directory named `byacc` and build it
+first. Run `sh build.sh` in the guest Awk directory. The script generates
+awkgram.tab.c and awkgram.tab.h using the guest Berkeley Yacc, compiles
+maketab, generates proctab.c, then compiles the interpreter.
+The grammar produces the same 44 shift/reduce and 85 reduce/reduce
+conflicts with Berkeley Yacc and Bison. This profile supplies a TinyCC
+signbit fallback for double values and the same C locale as the host port.
+
+Run `sh ports/srvros/awk/test-guest-stage.sh` on Linux to test the staged
+parser generation and Awk with the host C compiler, and
+`./awk 'BEGIN {print 6*7}'` from the guest build directory to check native execution.
+The result should be 42.
+
+The developer volume selection `DEVKIT_TOOLS=awk` includes Berkeley Yacc.
+Build the developer compiler first to get the allocator needed by Byacc
+for this grammar. In SrvrOS under QEMU, the Byacc and Awk guest tests
+ran in order. Parser generation reported the expected conflicts, then
+the resulting Awk printed `42` and the script reported `DEVKIT_AWK_OK`.

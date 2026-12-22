@@ -1,0 +1,332 @@
+--- a/src/clparser.cc
++++ b/src/clparser.cc
+@@ -1,3 +1,4 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ // Copyright 2015 Google Inc. All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -15,6 +16,7 @@
+ #include "clparser.h"
+ 
+ #include <algorithm>
++#include <ctype.h>
+ #include <assert.h>
+ #include <string.h>
+ 
+--- a/src/getopt.h
++++ b/src/getopt.h
+@@ -1,5 +1,16 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ #ifndef GETOPT_H
+ #define GETOPT_H
++
++/* Keep the bundled implementation separate from the SDK's short getopt. */
++#include <unistd.h>
++#define getopt ninja_getopt
++#define getopt_long ninja_getopt_long
++#define getopt_long_only ninja_getopt_long_only
++#define optarg ninja_optarg
++#define optind ninja_optind
++#define optopt ninja_optopt
++#define opterr ninja_opterr
+ 
+ /* include files needed by this include file */
+ 
+--- a/src/hash_map.h
++++ b/src/hash_map.h
+@@ -1,3 +1,4 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ // Copyright 2011 Google Inc. All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -50,71 +51,16 @@
+   return h;
+ }
+ 
+-#if (__cplusplus >= 201103L) || (_MSC_VER >= 1900)
+-#include <unordered_map>
+-
+-namespace std {
+-template<>
+-struct hash<StringPiece> {
+-  typedef StringPiece argument_type;
+-  typedef size_t result_type;
+-
+-  size_t operator()(StringPiece key) const {
+-    return MurmurHash2(key.str_, key.len_);
++#include <map>
++struct PieceLess {
++  bool operator()(const StringPiece& a, const StringPiece& b) const {
++    size_t n = a.len_ < b.len_ ? a.len_ : b.len_;
++    int cmp = n ? memcmp(a.str_, b.str_, n) : 0;
++    return cmp < 0 || (cmp == 0 && a.len_ < b.len_);
+   }
+ };
+-}
+-
+-#elif defined(_MSC_VER)
+-#include <hash_map>
+-
+-using stdext::hash_map;
+-using stdext::hash_compare;
+-
+-struct StringPieceCmp : public hash_compare<StringPiece> {
+-  size_t operator()(const StringPiece& key) const {
+-    return MurmurHash2(key.str_, key.len_);
+-  }
+-  bool operator()(const StringPiece& a, const StringPiece& b) const {
+-    int cmp = memcmp(a.str_, b.str_, min(a.len_, b.len_));
+-    if (cmp < 0) {
+-      return true;
+-    } else if (cmp > 0) {
+-      return false;
+-    } else {
+-      return a.len_ < b.len_;
+-    }
+-  }
+-};
+-
+-#else
+-#include <ext/hash_map>
+-
+-using __gnu_cxx::hash_map;
+-
+-namespace __gnu_cxx {
+-template<>
+-struct hash<StringPiece> {
+-  size_t operator()(StringPiece key) const {
+-    return MurmurHash2(key.str_, key.len_);
+-  }
+-};
+-}
+-#endif
+-
+-/// A template for hash_maps keyed by a StringPiece whose string is
+-/// owned externally (typically by the values).  Use like:
+-/// ExternalStringHash<Foo*>::Type foos; to make foos into a hash
+-/// mapping StringPiece => Foo*.
+ template<typename V>
+ struct ExternalStringHashMap {
+-#if (__cplusplus >= 201103L) || (_MSC_VER >= 1900)
+-  typedef std::unordered_map<StringPiece, V> Type;
+-#elif defined(_MSC_VER)
+-  typedef hash_map<StringPiece, V, StringPieceCmp> Type;
+-#else
+-  typedef hash_map<StringPiece, V> Type;
++  typedef std::map<StringPiece,V,PieceLess> Type;
++};
+ #endif
+-};
+-
+-#endif // NINJA_MAP_H_
+--- a/src/line_printer.cc
++++ b/src/line_printer.cc
+@@ -1,3 +1,4 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ // Copyright 2013 Google Inc. All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -20,7 +21,9 @@
+ #include <windows.h>
+ #else
+ #include <unistd.h>
++extern "C" {
+ #include <sys/ioctl.h>
++}
+ #include <termios.h>
+ #include <sys/time.h>
+ #endif
+--- a/src/ninja.cc
++++ b/src/ninja.cc
+@@ -1,3 +1,4 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ // Copyright 2011 Google Inc. All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -218,15 +219,7 @@
+ 
+ /// Choose a default value for the -j (parallelism) flag.
+ int GuessParallelism() {
+-  switch (int processors = GetProcessorCount()) {
+-  case 0:
+-  case 1:
+-    return 2;
+-  case 2:
+-    return 3;
+-  default:
+-    return processors + 2;
+-  }
++  return 1;  // Conserve guest process slots. -j overrides this.
+ }
+ 
+ /// Rebuild the build manifest, if necessary.
+@@ -900,9 +893,7 @@
+ 
+   printf("\n");
+   int count = (int)state_.paths_.size();
+-  int buckets = (int)state_.paths_.bucket_count();
+-  printf("path->node hash load %.2f (%d entries / %d buckets)\n",
+-         count / (double) buckets, count, buckets);
++  printf("path->node map (%d entries)\n", count);
+ }
+ 
+ bool NinjaMain::EnsureBuildDirExists() {
+--- a/src/subprocess-posix.cc
++++ b/src/subprocess-posix.cc
+@@ -1,3 +1,4 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ // Copyright 2012 Google Inc. All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -17,12 +18,17 @@
+ #include <assert.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#ifndef NINJA_SHELL
++#define NINJA_SHELL "/fat/bin/sh"
++#endif
++extern "C" {
+ #include <poll.h>
+ #include <unistd.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/wait.h>
+ #include <spawn.h>
++}
+ 
+ extern char** environ;
+ 
+@@ -97,8 +103,8 @@
+   if (posix_spawnattr_setflags(&attr, flags) != 0)
+     Fatal("posix_spawnattr_setflags: %s", strerror(errno));
+ 
+-  const char* spawned_args[] = { "/bin/sh", "-c", command.c_str(), NULL };
+-  if (posix_spawn(&pid_, "/bin/sh", &action, &attr,
++  const char* spawned_args[] = { NINJA_SHELL, "-c", command.c_str(), NULL };
++  if (posix_spawn(&pid_, NINJA_SHELL, &action, &attr,
+                   const_cast<char**>(spawned_args), environ) != 0)
+     Fatal("posix_spawn: %s", strerror(errno));
+ 
+--- a/src/util.cc
++++ b/src/util.cc
+@@ -1,3 +1,4 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ // Copyright 2011 Google Inc. All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -297,12 +298,12 @@
+   for (string::const_iterator it = input.begin(), end = input.end(); it != end;
+        ++it) {
+     if (*it == kQuote) {
+-      result->append(span_begin, it);
++      result->append(input, span_begin - input.begin(), it - span_begin);
+       result->append(kEscapeSequence);
+       span_begin = it;
+     }
+   }
+-  result->append(span_begin, input.end());
++  result->append(input, span_begin - input.begin(), input.end() - span_begin);
+   result->push_back(kQuote);
+ }
+ 
+@@ -327,7 +328,7 @@
+         ++consecutive_backslash_count;
+         break;
+       case kQuote:
+-        result->append(span_begin, it);
++        result->append(input, span_begin - input.begin(), it - span_begin);
+         result->append(consecutive_backslash_count + 1, kBackslash);
+         span_begin = it;
+         consecutive_backslash_count = 0;
+@@ -337,7 +338,7 @@
+         break;
+     }
+   }
+-  result->append(span_begin, input.end());
++  result->append(input, span_begin - input.begin(), input.end() - span_begin);
+   result->append(consecutive_backslash_count, kBackslash);
+   result->push_back(kQuote);
+ }
+@@ -587,13 +588,7 @@
+ }
+ #else
+ double GetLoadAverage() {
+-  double loadavg[3] = { 0.0f, 0.0f, 0.0f };
+-  if (getloadavg(loadavg, 3) < 0) {
+-    // Maybe we should return an error here or the availability of
+-    // getloadavg(3) should be checked when ninja is configured.
+-    return -0.0f;
+-  }
+-  return loadavg[0];
++  return -0.0f;  // getloadavg is unavailable on SrvrOS.
+ }
+ #endif // _WIN32
+ 
+--- a/src/string_piece.h
++++ b/src/string_piece.h
+@@ -1,3 +1,4 @@
++/* Modified for the SrvrOS C++98 SDK. See ports/srvros/ninja/PORT.md. */
+ // Copyright 2011 Google Inc. All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+@@ -28,7 +29,9 @@
+   StringPiece() : str_(NULL), len_(0) {}
+ 
+   /// The constructors intentionally allow for implicit conversions.
+-  StringPiece(const string& str) : str_(str.data()), len_(str.size()) {}
++  // uClibc++ can reallocate data() on the first c_str(). Ensure the
++  // terminator fits before a path is retained as a map key.
++  StringPiece(const string& str) : str_(str.c_str()), len_(str.size()) {}
+   StringPiece(const char* str) : str_(str), len_(strlen(str)) {}
+ 
+   StringPiece(const char* str, size_t len) : str_(str), len_(len) {}
+--- a/src/disk_interface.cc
++++ b/src/disk_interface.cc
+@@ -190,7 +190,9 @@
+     *err = "stat(" + path + "): " + strerror(errno);
+     return -1;
+   }
+-  return st.st_mtime;
++  // Ninja reserves zero for missing files. An existing SrvrOS source
++  // may have no recorded timestamp on the initial developer volume.
++  return st.st_mtime > 0 ? st.st_mtime : 1;
+ #endif
+ }
+ 
+--- a/src/subprocess-posix.cc
++++ b/src/subprocess-posix.cc
+@@ -81,16 +81,21 @@
+ 
+   // TODO: Consider using POSIX_SPAWN_USEVFORK on Linux with glibc?
+ 
++  int input[2] = {-1, -1};
+   if (!use_console_) {
+     // Put the child in its own process group, so ctrl-c won't reach it.
+     flags |= POSIX_SPAWN_SETPGROUP;
+     // No need to posix_spawnattr_setpgroup(&attr, 0), it's the default.
+ 
+-    // Open /dev/null over stdin.
+-    if (posix_spawn_file_actions_addopen(&action, 0, "/dev/null", O_RDONLY,
+-                                         0) != 0) {
+-      Fatal("posix_spawn_file_actions_addopen: %s", strerror(errno));
+-    }
++    // The bootstrap OS has no /dev/null device for spawn's open action.
++    // Pass a descriptor at EOF to non-console children.
++    if (pipe(input) < 0)
++      Fatal("pipe: %s", strerror(errno));
++    close(input[1]);
++    if (input[0] != 0 &&
++        (posix_spawn_file_actions_adddup2(&action, input[0], 0) != 0 ||
++         posix_spawn_file_actions_addclose(&action, input[0]) != 0))
++      Fatal("redirect stdin: %s", strerror(errno));
+ 
+     if (posix_spawn_file_actions_adddup2(&action, output_pipe[1], 1) != 0)
+       Fatal("posix_spawn_file_actions_adddup2: %s", strerror(errno));
+@@ -113,6 +118,7 @@
+   if (posix_spawn_file_actions_destroy(&action) != 0)
+     Fatal("posix_spawn_file_actions_destroy: %s", strerror(errno));
+ 
++  if (input[0] >= 0) close(input[0]);
+   close(output_pipe[1]);
+   return true;
+ }

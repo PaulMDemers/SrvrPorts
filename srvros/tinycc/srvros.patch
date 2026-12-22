@@ -1,0 +1,501 @@
+--- a/tcc.h
++++ b/tcc.h
+@@ -150,7 +150,7 @@
+ #endif
+ 
+ /* only native compiler supports -run */
+-#if defined _WIN32 == defined TCC_TARGET_PE
++#if 0 /* SrvrOS emits files only, no in-process execution. */
+ # if (defined __i386__ || defined _X86_) && defined TCC_TARGET_I386
+ #  define TCC_IS_NATIVE
+ # elif (defined __x86_64__ || defined _AMD64_) && defined TCC_TARGET_X86_64
+--- a/x86_64-link.c
++++ b/x86_64-link.c
+@@ -12,8 +12,8 @@
+ 
+ #define R_NUM       R_X86_64_NUM
+ 
+-#define ELF_START_ADDR 0x400000
+-#define ELF_PAGE_SIZE  0x200000
++#define ELF_START_ADDR 0x500000
++#define ELF_PAGE_SIZE  0x1000
+ 
+ #define PCRELATIVE_DLLPLT 1
+ #define RELOCATE_DLLPLT 1
+@@ -27,6 +27,7 @@
+ int code_reloc (int reloc_type)
+ {
+     switch (reloc_type) {
++        case R_X86_64_TPOFF32:
+         case R_X86_64_32:
+         case R_X86_64_32S:
+         case R_X86_64_64:
+@@ -63,6 +64,7 @@
+ {
+     switch (reloc_type) {
+         case R_X86_64_GLOB_DAT:
++        case R_X86_64_TPOFF32:
+         case R_X86_64_JUMP_SLOT:
+         case R_X86_64_COPY:
+         case R_X86_64_RELATIVE:
+@@ -177,6 +179,14 @@
+     sym_index = ELFW(R_SYM)(rel->r_info);
+ 
+     switch (type) {
++        case R_X86_64_TPOFF32: {
++            /* Local-exec TLS. The SDK has a single zero-filled TLS block. */
++            Section *tls = find_section(s1, ".tbss");
++            addr_t mask = tls->sh_addralign - 1;
++            addr_t size = (tls->sh_size + mask) & ~mask;
++            add32le(ptr, val - tls->sh_addr - size);
++            break;
++        }
+         case R_X86_64_64:
+             if (s1->output_type == TCC_OUTPUT_DLL) {
+                 esym_index = s1->sym_attrs[sym_index].dyn_index;
+--- a/tccpp.c
++++ b/tccpp.c
+@@ -599,7 +599,7 @@
+ #endif
+             len = read(bf->fd, bf->buffer, len);
+             if (len < 0)
+-                len = 0;
++                tcc_error("source read failed");
+         } else {
+             len = 0;
+         }
+--- a/tccelf.c
++++ b/tccelf.c
+@@ -1080,7 +1080,7 @@
+ 
+ #ifdef TCC_TARGET_X86_64
+             if ((type == R_X86_64_PLT32 || type == R_X86_64_PC32) &&
+-                (ELFW(ST_VISIBILITY)(sym->st_other) != STV_DEFAULT ||
++                (s1->static_link || ELFW(ST_VISIBILITY)(sym->st_other) != STV_DEFAULT ||
+ 		 ELFW(ST_BIND)(sym->st_info) == STB_LOCAL)) {
+                 rel->r_info = ELFW(R_INFO)(sym_index, R_X86_64_PC32);
+                 continue;
+@@ -1985,13 +1985,14 @@
+         mode = 0666;
+     else
+         mode = 0777;
+-    unlink(filename);
++    /* The driver owns a fresh temporary file. */
+     fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, mode);
+     if (fd < 0) {
+         tcc_error_noabort("could not write '%s'", filename);
+         return -1;
+     }
+     f = fdopen(fd, "wb");
++    if (!f) { close(fd); return -1; }
+     if (s1->verbose)
+         printf("<- %s\n", filename);
+ 
+@@ -2004,9 +2005,8 @@
+         tcc_output_elf(s1, f, phnum, phdr, file_offset, sec_order);
+     else
+         tcc_output_binary(s1, f, sec_order);
+-    fclose(f);
+-
+-    return 0;
++    int failed = ferror(f);
++    return fclose(f) || failed ? -1 : 0;
+ }
+ 
+ /* Sort section headers by assigned sh_addr, remove sections
+@@ -2166,7 +2166,7 @@
+     else if (file_type == TCC_OUTPUT_DLL)
+         phnum = 3;
+     else if (s1->static_link)
+-        phnum = 2;
++        phnum = 3; /* two load segments plus the SDK TLS template */
+     else
+         phnum = 5;
+ 
+@@ -2188,6 +2188,16 @@
+        linking. */
+     if (file_type != TCC_OUTPUT_OBJ) {
+         fill_unloadable_phdr(phdr, phnum, interp, dynamic);
++        if (s1->static_link && file_type == TCC_OUTPUT_EXE) {
++            Section *tls = find_section(s1, ".tbss");
++            if (!tls->sh_size || tls->sh_type != SHT_NOBITS)
++                tcc_error("missing SrvrOS runtime TLS");
++            phdr[2].p_type = PT_TLS;
++            phdr[2].p_flags = PF_R;
++            phdr[2].p_vaddr = phdr[2].p_paddr = tls->sh_addr;
++            phdr[2].p_memsz = tls->sh_size;
++            phdr[2].p_align = tls->sh_addralign;
++        }
+         if (dynamic) {
+             dynamic->data_offset = dyninf.data_offset;
+             fill_dynamic(s1, &dyninf);
+@@ -2212,13 +2222,14 @@
+         ret = final_sections_reloc(s1);
+         if (ret)
+             goto the_end;
+-	tidy_section_headers(s1, sec_order);
++        /* Keep relocations visible until static GOT slots are filled. */
+ 
+         /* Perform relocation to GOT or PLT entries */
+         if (file_type == TCC_OUTPUT_EXE && s1->static_link)
+             fill_got(s1);
+         else if (s1->got)
+             fill_local_got_entries(s1);
++        tidy_section_headers(s1, sec_order);
+     }
+ 
+     /* Create the ELF file with name 'filename' */
+@@ -2242,13 +2253,26 @@
+     return ret;
+ }
+ 
++static void read_object(int fd, unsigned long offset, void *data, unsigned long size)
++{
++    unsigned char *p = data;
++    if (lseek(fd, offset, SEEK_SET) < 0)
++        tcc_error("object seek failed");
++    while (size) {
++        ssize_t n = read(fd, p, size > 65536 ? 65536 : size);
++        if (n <= 0)
++            tcc_error("short object read");
++        p += n;
++        size -= n;
++    }
++}
++
+ static void *load_data(int fd, unsigned long file_offset, unsigned long size)
+ {
+     void *data;
+ 
+     data = tcc_malloc(size);
+-    lseek(fd, file_offset, SEEK_SET);
+-    read(fd, data, size);
++    read_object(fd, file_offset, data, size);
+     return data;
+ }
+ 
+@@ -2428,9 +2452,8 @@
+         size = sh->sh_size;
+         if (sh->sh_type != SHT_NOBITS) {
+             unsigned char *ptr;
+-            lseek(fd, file_offset + sh->sh_offset, SEEK_SET);
+             ptr = section_ptr_add(s, size);
+-            read(fd, ptr, size);
++            read_object(fd, file_offset + sh->sh_offset, ptr, size);
+         } else {
+             s->data_offset += size;
+         }
+--- a/tccasm.c
++++ b/tccasm.c
+@@ -432,7 +432,11 @@
+ static void use_section(TCCState *s1, const char *name)
+ {
+     Section *sec;
+     sec = find_section(s1, name);
++    if (!strcmp(name, ".tbss")) {
++        sec->sh_type = SHT_NOBITS;
++        sec->sh_flags = SHF_ALLOC | SHF_WRITE | SHF_TLS;
++    }
+     use_section1(s1, sec);
+ }
+ 
+--- a/tccelf.c
++++ b/tccelf.c
+@@ -99,8 +99,21 @@
+     put_stabs("", 0, 0, 0, 0);
+ }
+ 
++#ifdef __srvros__
++#include <sys/mman.h>
++/* The guest's brk heap is bounded below its initial stack. Keep large
++   section buffers out of it, including during geometric growth. */
++#define SRVROS_MAP_SECTION 65536
++#endif
++
+ static void free_section(Section *s)
+ {
++#ifdef __srvros__
++    if (s->data_allocated >= SRVROS_MAP_SECTION) {
++        munmap(s->data, s->data_allocated);
++        return;
++    }
++#endif
+     tcc_free(s->data);
+ }
+ 
+@@ -264,8 +277,21 @@
+         size = 1;
+     while (size < new_size)
+         size = size * 2;
+-    data = tcc_realloc(sec->data, size);
+-    memset(data + sec->data_allocated, 0, size - sec->data_allocated);
++#ifdef __srvros__
++    if (size >= SRVROS_MAP_SECTION) {
++        data = mmap(NULL, size, PROT_READ | PROT_WRITE,
++                    MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
++        if (data == MAP_FAILED)
++            tcc_error("cannot map ELF section");
++        if (sec->data_allocated)
++            memcpy(data, sec->data, sec->data_allocated);
++        free_section(sec);
++    } else
++#endif
++    {
++        data = tcc_realloc(sec->data, size);
++        memset(data + sec->data_allocated, 0, size - sec->data_allocated);
++    }
+     sec->data = data;
+     sec->data_allocated = size;
+ }
+--- a/tccelf.c
++++ b/tccelf.c
+@@ -2647,16 +2647,22 @@
+     const uint8_t *ar_index;
+     ElfW(Sym) *sym;
+ 
+-    data = tcc_malloc(size);
+-    if (read(fd, data, size) != size)
++    long start = lseek(fd, 0, SEEK_CUR);
++    long limit = lseek(fd, 0, SEEK_END);
++    if (start < 0 || size < entrysize || size > limit - start)
++        return -1;
++    data = load_data(fd, start, size);
++    nsyms = entrysize == 4 ? get_be32(data) : get_be64(data);
++    if (nsyms < 0 || nsyms > (size - entrysize) / (entrysize + 1))
+         goto fail;
+-    nsyms = entrysize == 4 ? get_be32(data) : get_be64(data);
+     ar_index = data + entrysize;
+     ar_names = (char *) ar_index + nsyms * entrysize;
+ 
+     do {
+         bound = 0;
+         for(p = ar_names, i = 0; i < nsyms; i++, p += strlen(p)+1) {
++            if (!memchr(p, 0, (char *)data + size - p))
++                goto fail;
+             sym_index = find_elf_sym(symtab_section, p);
+             if(sym_index) {
+                 sym = &((ElfW(Sym) *)symtab_section->data)[sym_index];
+@@ -2665,8 +2671,12 @@
+ 			   ? get_be32(ar_index + i * 4)
+ 			   : get_be64(ar_index + i * 8))
+ 			  + sizeof(ArchiveHeader);
++                    if (off < start + size + (long)sizeof(ArchiveHeader) ||
++                        off > limit - (long)sizeof(ElfW(Ehdr)))
++                        goto fail;
+                     ++bound;
+-                    if(tcc_load_object_file(s1, fd, off) < 0) {
++                    if(tcc_load_object_file(s1, fd, off) < 0 ||
++                       ((ElfW(Sym) *)symtab_section->data)[sym_index].st_shndx == SHN_UNDEF) {
+                     fail:
+                         ret = -1;
+                         goto the_end;
+@@ -2704,7 +2714,9 @@
+         }
+         memcpy(ar_size, hdr.ar_size, sizeof(hdr.ar_size));
+         ar_size[sizeof(hdr.ar_size)] = '\0';
+-        size = strtol(ar_size, NULL, 0);
++        size = strtol(ar_size, NULL, 10);
++        if (size < 0 || size >= 0x7fffffff || memcmp(hdr.ar_fmag, "\x60\n", 2))
++            return -1;
+         memcpy(ar_name, hdr.ar_name, sizeof(hdr.ar_name));
+         for(i = sizeof(hdr.ar_name) - 1; i >= 0; i--) {
+             if (ar_name[i] != ' ')
+--- a/libtcc.c
++++ b/libtcc.c
+@@ -196,6 +196,63 @@
+ 
+ #ifndef MEM_DEBUG
+ 
++#if defined(__srvros__) && defined(SRVROS_BIG_HEAP)
++/* Keep large translation-unit buffers above the guest's bounded brk range.
++   Prefix allocations with the requested size, preserving 16-byte alignment
++   for token and symbol pools. Never pass mapped pointers to libc free. */
++#include <sys/mman.h>
++#define TCC_MAP_THRESHOLD 65536u
++typedef struct { size_t size, reserved; } TCCAllocation;
++
++PUB_FUNC void tcc_free(void *ptr)
++{
++    TCCAllocation *h;
++    if (!ptr)
++        return;
++    h = (TCCAllocation *)ptr - 1;
++    if (h->size >= TCC_MAP_THRESHOLD)
++        munmap(h, sizeof(*h) + h->size);
++    else
++        free(h);
++}
++
++PUB_FUNC void *tcc_realloc(void *ptr, unsigned long size)
++{
++    TCCAllocation *old = ptr ? (TCCAllocation *)ptr - 1 : NULL;
++    TCCAllocation *h;
++    if (!size) {
++        tcc_free(ptr);
++        return NULL;
++    }
++    if (size > (size_t)-1 - sizeof(*h))
++        tcc_error("allocation size overflow");
++    if (size >= TCC_MAP_THRESHOLD) {
++        h = mmap(NULL, sizeof(*h) + size, PROT_READ | PROT_WRITE,
++                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++        if (h == MAP_FAILED)
++            tcc_error("cannot map compiler buffer");
++    } else {
++        /* Keep ordinary allocations on the libc heap. */
++        int reuse = old && old->size < TCC_MAP_THRESHOLD;
++        h = realloc(reuse ? old : NULL, sizeof(*h) + size);
++        if (!h)
++            tcc_error("memory full (realloc)");
++        if (reuse)
++            old = NULL;
++    }
++    if (old) {
++        memcpy(h + 1, ptr, old->size < size ? old->size : size);
++        tcc_free(ptr);
++    }
++    h->size = size;
++    return h + 1;
++}
++
++PUB_FUNC void *tcc_malloc(unsigned long size)
++{
++    return tcc_realloc(NULL, size);
++}
++#else
+ PUB_FUNC void tcc_free(void *ptr)
+ {
+     free(ptr);
+@@ -210,14 +267,6 @@
+     return ptr;
+ }
+ 
+-PUB_FUNC void *tcc_mallocz(unsigned long size)
+-{
+-    void *ptr;
+-    ptr = tcc_malloc(size);
+-    memset(ptr, 0, size);
+-    return ptr;
+-}
+-
+ PUB_FUNC void *tcc_realloc(void *ptr, unsigned long size)
+ {
+     void *ptr1;
+@@ -227,6 +276,16 @@
+     return ptr1;
+ }
+ 
++#endif
++
++PUB_FUNC void *tcc_mallocz(unsigned long size)
++{
++    void *ptr;
++    ptr = tcc_malloc(size);
++    memset(ptr, 0, size);
++    return ptr;
++}
++
+ PUB_FUNC char *tcc_strdup(const char *str)
+ {
+     char *ptr;
+--- a/i386-asm.c
++++ b/i386-asm.c
+@@ -1011,6 +1011,11 @@
+         }
+     }
+ #ifdef TCC_TARGET_X86_64
++    /* Mandatory SSE prefixes precede REX, including REX.W on conversions. */
++    if (v >> 16) {
++        g(v >> 16);
++        v &= 0xffff;
++    }
+     asm_rex (rex64, ops, nb_ops, op_type, modreg_index, modrm_index);
+ #endif
+ 
+--- a/x86_64-asm.h
++++ b/x86_64-asm.h
+@@ -482,6 +482,36 @@
+     DEF_ASM_OP2(punpckldq, 0x0f62, 0, OPC_MODRM, OPT_EA | OPT_MMXSSE, OPT_MMXSSE )
+     DEF_ASM_OP2(pxor, 0x0fef, 0, OPC_MODRM, OPT_EA | OPT_MMXSSE, OPT_MMXSSE )
+ 
++    /* Scalar SSE and SSE2 forms emitted by GCC for x86-64. */
++    DEF_ASM_OP2(movsd, 0xf20f10, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++ALT(DEF_ASM_OP2(movsd, 0xf20f11, 0, OPC_MODRM, OPT_SSE, OPT_EA ))
++    DEF_ASM_OP2(movss, 0xf30f10, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++ALT(DEF_ASM_OP2(movss, 0xf30f11, 0, OPC_MODRM, OPT_SSE, OPT_EA ))
++    DEF_ASM_OP2(movapd, 0x660f28, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++ALT(DEF_ASM_OP2(movapd, 0x660f29, 0, OPC_MODRM, OPT_SSE, OPT_EA ))
++    DEF_ASM_OP2(addsd, 0xf20f58, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(mulsd, 0xf20f59, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(subsd, 0xf20f5c, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(divsd, 0xf20f5e, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(cvtsi2sd, 0xf20f2a, 0, OPC_MODRM, OPT_EA | OPT_REG32, OPT_SSE )
++    DEF_ASM_OP2(cvttsd2si, 0xf20f2c, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_REG32 )
++    DEF_ASM_OP2(cvtsi2sdq, 0xf20f2a, 0, OPC_MODRM | OPC_48, OPT_EA | OPT_REG64, OPT_SSE )
++    DEF_ASM_OP2(cvttsd2siq, 0xf20f2c, 0, OPC_MODRM | OPC_48, OPT_EA | OPT_SSE, OPT_REG64 )
++    DEF_ASM_OP2(addss, 0xf30f58, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(mulss, 0xf30f59, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(subss, 0xf30f5c, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(divss, 0xf30f5e, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(cvtsi2ss, 0xf30f2a, 0, OPC_MODRM, OPT_EA | OPT_REG32, OPT_SSE )
++    DEF_ASM_OP2(cvttss2si, 0xf30f2c, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_REG32 )
++    DEF_ASM_OP2(cvtsi2ssq, 0xf30f2a, 0, OPC_MODRM | OPC_48, OPT_EA | OPT_REG64, OPT_SSE )
++    DEF_ASM_OP2(cvttss2siq, 0xf30f2c, 0, OPC_MODRM | OPC_48, OPT_EA | OPT_SSE, OPT_REG64 )
++    DEF_ASM_OP2(ucomisd, 0x660f2e, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(ucomiss, 0x0f2e, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(xorpd, 0x660f57, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(xorps, 0x0f57, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(cvtsd2ss, 0xf20f5a, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++    DEF_ASM_OP2(cvtss2sd, 0xf30f5a, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++
+     /* sse */
+     DEF_ASM_OP2(movups, 0x0f10, 0, OPC_MODRM, OPT_EA | OPT_REG32, OPT_SSE )
+ ALT(DEF_ASM_OP2(movups, 0x0f11, 0, OPC_MODRM, OPT_SSE, OPT_EA | OPT_REG32 ))
+--- a/x86_64-asm.h
++++ b/x86_64-asm.h
+@@ -513,10 +513,10 @@
+     DEF_ASM_OP2(cvtss2sd, 0xf30f5a, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
+ 
+     /* sse */
+-    DEF_ASM_OP2(movups, 0x0f10, 0, OPC_MODRM, OPT_EA | OPT_REG32, OPT_SSE )
+-ALT(DEF_ASM_OP2(movups, 0x0f11, 0, OPC_MODRM, OPT_SSE, OPT_EA | OPT_REG32 ))
+-    DEF_ASM_OP2(movaps, 0x0f28, 0, OPC_MODRM, OPT_EA | OPT_REG32, OPT_SSE )
+-ALT(DEF_ASM_OP2(movaps, 0x0f29, 0, OPC_MODRM, OPT_SSE, OPT_EA | OPT_REG32 ))
++    DEF_ASM_OP2(movups, 0x0f10, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++ALT(DEF_ASM_OP2(movups, 0x0f11, 0, OPC_MODRM, OPT_SSE, OPT_EA ))
++    DEF_ASM_OP2(movaps, 0x0f28, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
++ALT(DEF_ASM_OP2(movaps, 0x0f29, 0, OPC_MODRM, OPT_SSE, OPT_EA ))
+     DEF_ASM_OP2(movhps, 0x0f16, 0, OPC_MODRM, OPT_EA | OPT_REG32, OPT_SSE )
+ ALT(DEF_ASM_OP2(movhps, 0x0f17, 0, OPC_MODRM, OPT_SSE, OPT_EA | OPT_REG32 ))
+     DEF_ASM_OP2(addps, 0x0f58, 0, OPC_MODRM, OPT_EA | OPT_SSE, OPT_SSE )
+--- a/tccgen.c
++++ b/tccgen.c
+@@ -6896,7 +6896,10 @@
+         align = 1;
+     }
+ 
+-    if (NODATA_WANTED)
++    /* A following label can enter a nested scope after a break or goto.
++       Its automatic variables still need distinct stack slots even if
++       execution skips the declarations themselves. */
++    if (NODATA_WANTED && !((r & VT_VALMASK) == VT_LOCAL && nocode_wanted == 0x20000000))
+         size = 0, align = 1;
+ 
+     if ((r & VT_VALMASK) == VT_LOCAL) {
+--- a/tccasm.c
++++ b/tccasm.c
+@@ -494,6 +494,14 @@
+             size = n;
+         }
+         v = 0;
++#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64)
++        /* Aligned labels can be reached by fall-through. On x86 a
++           zero byte is an instruction, not a NOP. Preserve explicit
++           fills below, and zero-fill data, .space and .skip as before. */
++        if ((tok1 == TOK_ASMDIR_align || tok1 == TOK_ASMDIR_balign) &&
++            (sec->sh_flags & SHF_EXECINSTR))
++            v = 0x90;
++#endif
+         if (tok == ',') {
+             next();
+             v = asm_int_expr(s1);

@@ -20,6 +20,7 @@
 #include <srvros/battery_diagnostic.h>
 #include <srvros/desktop_session.h>
 #include <srvros/battery_cache.h>
+#include <srvros/charger_policy.h>
 #include <srvros/battery_control.h>
 #include <srvros/arch.h>
 #include <srvros/workspace.h>
@@ -115,7 +116,24 @@ static bool smbus_capture_parked(void) {
 /* An explicit diagnostic or ordinary session owns the mount through runtime
  * return. Neither grants fatal reset, general AML unwind or default startup. */
 static bool bounded_home, bounded_home_session, bounded_home_desktop, bounded_home_transitions;
-static bool air61_home_owned(void) {
+static bool display_session;
+static bool bounded_home_owned(void) {
+    /* Air7,1 shares Air7,2 AML. Ordinary entry requires the display session owner. */
+    if(runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
+        return runtime.platform.bounded_samples_only && runtime.platform.smbus_capture_profile &&
+            battery_bounded_home_entry(runtime.transition_mode,runtime.service_mode,owner==OWNER_SERVICE,
+                ((display_session && battery_owned_home_monitor(smbus_controls,continuous_home,
+                     desktop_home,desktop_capture,desktop_session,desktop_transitions,
+                     bounded_home_desktop || bounded_home_transitions)) ||
+                 (!display_session && (bounded_home_desktop!=bounded_home_transitions) &&
+                  (battery_bounded_home_desktop(bounded_home_desktop,smbus_controls,continuous_home,
+                     desktop_home,desktop_capture,desktop_session,desktop_transitions) ||
+                 battery_bounded_home_transitions(bounded_home_transitions,smbus_controls,continuous_home,
+                     desktop_home,desktop_capture,desktop_session,desktop_transitions)))) &&
+                !desktop_work && !bounded_home && !bounded_home_session &&
+                !smbus_capture && !smbus_study,
+                mounted_home&&workspace_mount_hold_valid(smbus_workspace_hold),auto_return,workspace_image_busy());
+    }
     return runtime.platform.query_policy==BATTERY_QUERY_AIR61 && runtime.platform.bounded_samples_only &&
         runtime.platform.smbus_capture_profile && battery_bounded_home_entry(runtime.transition_mode,
         runtime.service_mode,owner==OWNER_SERVICE,((bounded_home&&!smbus_controls) ||
@@ -135,13 +153,17 @@ static bool mounted_home_owned(void) {
     return mounted_home && workspace_mount_hold_valid(smbus_workspace_hold) && !workspace_image_busy();
 }
 static bool native_query_return_scope(void) {
-    return air61_home_owned() || (runtime.platform.query_policy==BATTERY_QUERY_AIR72 &&
+    return bounded_home_owned() || (!runtime.platform.bounded_samples_only && runtime.platform.query_policy==BATTERY_QUERY_AIR72 &&
         (capture_storage_parked() || (mounted_home_owned() && runtime.platform.smbus_capture_profile)));
 }
-static bool air61_smbus_owned(void) {
-    if(runtime.platform.query_policy!=BATTERY_QUERY_AIR61 || !runtime.platform.bounded_samples_only ||
+static bool bounded_smbus_owned(void) {
+    if(!runtime.platform.bounded_samples_only ||
        !runtime.platform.smbus_capture_profile)return false;
     bool capture=smbus_capture&&!smbus_controls&&!mounted_home&&!smbus_study;
+    /* Air7,1 shares the Air7,2 query table but only owns parked captures. */
+    if(runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
+        if(smbus_files)return false;
+    } else if(runtime.platform.query_policy!=BATTERY_QUERY_AIR61)return false;
     if(smbus_files)return battery_bounded_files_entry(runtime.transition_mode,runtime.service_mode,
         owner==OWNER_SERVICE,capture&&!smbus_transitions,auto_return,smbus_capture_parked(),
         workspace_active(),workspace_image_ready());
@@ -149,9 +171,9 @@ static bool air61_smbus_owned(void) {
         capture,auto_return,smbus_capture_parked(),workspace_active(),workspace_image_busy(),scheduler_io_active());
 }
 static bool smbus_owned(void) {
-    return air61_smbus_owned() || air61_home_owned() || (smbus_study && runtime.platform.model_smbus_queries && battery_platform_workspace_study_allowed() &&
+    return bounded_smbus_owned() || bounded_home_owned() || (smbus_study && runtime.platform.model_smbus_queries && battery_platform_workspace_study_allowed() &&
         (smbus_workspace_hold?workspace_mount_hold_valid(smbus_workspace_hold):!workspace_active())) ||
-        ((smbus_capture_parked() || mounted_home_owned()) && runtime.platform.smbus_capture_profile &&
+        (!runtime.platform.bounded_samples_only && (smbus_capture_parked() || mounted_home_owned()) && runtime.platform.smbus_capture_profile &&
          runtime.platform.query_policy==BATTERY_QUERY_AIR72);
 }
 static struct {
@@ -174,6 +196,13 @@ static void irq_restore(uint64_t f){battery_transfer_test_flags=f;}
 static uint64_t irq_save(void){uint64_t f;__asm__ volatile("pushfq; popq %0; cli":"=r"(f)::"memory");return f;}
 static void irq_restore(uint64_t f){if(f&(1ull<<9))__asm__ volatile("sti":::"memory");}
 #endif
+/* Battery owner supplies its IRQ-protected cached snapshot only when enabled. */
+static void charger_refresh_locked(void) {
+    if (!charger_policy_live_enabled_locked()) return;
+    struct battery_service_status status;
+    battery_cache_read(&service.cache,timer_monotonic_us(),&status);
+    charger_policy_live_refresh_locked(&status);
+}
 static struct battery_transfer_diagnostic transfer_failure;
 static struct battery_protocol_diagnostic first_protocol_failure;
 static void protocol_failure(unsigned kind,bool begun,int result,const struct ec_smbus_event *event) {
@@ -330,6 +359,7 @@ static __attribute__((noreturn)) void unsafe(const char *reason) {
     if(owner==OWNER_SERVICE) {
         service.cache.value.state=BATTERY_SERVICE_FAULTED;
         service.cache.value.error=BATTERY_SERVICE_CONTAINMENT;
+        charger_refresh_locked();
     }
     /* Recheck with scheduling excluded: arming while parked is not a lease on
      * future filesystem ownership. Never try to flush from this fatal context. */
@@ -552,6 +582,7 @@ static void mark_quarantined(void) {
     service.cache.value.state=BATTERY_SERVICE_FAULTED;
     service.cache.value.error=BATTERY_SERVICE_CONTAINMENT;
     service.cache.value.flags&=~BATTERY_CACHE_SAMPLING;
+    charger_refresh_locked();
     scheduler_wake_all(&service.progress);
 }
 /* Read only the pinned interpreter's Global Lock and our serialized protocol
@@ -955,6 +986,7 @@ static void smbus_query_work(void) {
         runtime.smbus_refresh=true;service.cache.last_attempt_ok=false;
         struct battery_service_status invalidated;
         battery_cache_read(&service.cache,timer_monotonic_us(),&invalidated);
+        charger_policy_live_refresh_locked(&invalidated);
         scheduler_wake_all(&service.wake);irq_restore(f);
         if(invalidated.flags&BATTERY_CACHE_FRESH)unsafe("SMBus cache invalidation");
         if(!continuous_home && !smbus_transitions)console_printf(compact_smbus_records()?"smbus-i:%u,%u,%u\n":"battery-smbus: invalidate generation=%u cached=%u valid=%u fresh=0\n",
@@ -1050,6 +1082,7 @@ static void query_work(void *ctx) {
                 mask_sources();runtime.query_scheduled=false;query_phase(SCI_QUERY_IDLE);
                 service.stop=true;service.cache.value.state=BATTERY_SERVICE_FAULTED;
                 service.cache.value.error=BATTERY_SERVICE_CONTAINMENT;
+                charger_refresh_locked();
                 scheduler_wake_all(&service.wake);irq_restore(f);return;
             }
         }
@@ -1227,6 +1260,9 @@ static void operation(uacpi_work_handler fn,uint64_t ms,const char *phase) {
     if(!acpi_worker_enqueue(&runtime.worker,&runtime.operation,UACPI_WORK_NOTIFICATION,fn,NULL))unsafe("operation admission");
     uint64_t deadline=timer_monotonic_us()+ms*1000;
     while(!acpi_worker_drain(&runtime.worker,50)) {
+        if(owner==OWNER_SERVICE) {
+            uint64_t f=irq_save();charger_refresh_locked();irq_restore(f);
+        }
         if(runtime.platform.model_owner_irq)runtime.platform.model_owner_irq();
         check_foreign_event();
         if(runtime.budget.active&&!ec_query_budget_check(&runtime.budget,timer_monotonic_us()))unsafe("independent query deadline");
@@ -1251,10 +1287,10 @@ static bool runtime_open(void *rsdp,struct limine_memmap_response *map,bool tran
     transfer_failure=(struct battery_transfer_diagnostic){0};
     first_protocol_failure=(struct battery_protocol_diagnostic){0};
     if(!battery_platform_open(&runtime.platform,rsdp,map)){console_write("battery: REFUSED platform/resource ownership preflight\n");return false;}
-    if(smbus_transitions && (runtime.platform.query_policy!=BATTERY_QUERY_AIR61 || !air61_smbus_owned())) {
-        console_write("battery: REFUSED Air6,1 parked AC transition owner\n");return false;
+    if(smbus_transitions && !bounded_smbus_owned()) {
+        console_write("battery: REFUSED bounded parked AC transition owner\n");return false;
     }
-    if(runtime.platform.bounded_samples_only && !air61_smbus_owned() && !air61_home_owned() && !battery_bounded_entry(transitions,service_mode,owner==OWNER_DIAGNOSTIC,auto_return,
+    if(runtime.platform.bounded_samples_only && !bounded_smbus_owned() && !bounded_home_owned() && !battery_bounded_entry(transitions,service_mode,owner==OWNER_DIAGNOSTIC,auto_return,
        workspace_parked_device()!=NULL,workspace_active(),workspace_image_busy(),scheduler_io_active())) {
         console_write("battery: REFUSED restricted profile requires an admitted Home or diagnostic owner\n");return false;
     }
@@ -1374,6 +1410,7 @@ static void service_finish(enum battery_service_state state,enum battery_service
     uint64_t f=irq_save();
     service.cache.value.state=state;service.cache.value.error=error;
     service.cache.value.flags&=~BATTERY_CACHE_SAMPLING;
+    charger_refresh_locked();
     service.running=false;service.finishing=false;owner=OWNER_NONE;
     scheduler_wake_all(&service.progress);
     irq_restore(f);
@@ -1419,6 +1456,7 @@ static void service_main(void *arg) {
     }
     uint64_t f=irq_save();
     if(!service.stop)service.cache.value.state=BATTERY_SERVICE_ACTIVE;
+    charger_refresh_locked();
     irq_restore(f);
     uint64_t next_sample=0;
     uint64_t extended=0,refreshes=0,ac_changes=0,bad_samples=0;
@@ -1455,12 +1493,14 @@ static void service_main(void *arg) {
                     if(service.cache.value.error==BATTERY_SERVICE_BAD_SAMPLE)bad_samples++;
                 }
             }
+            charger_refresh_locked();
             irq_restore(f);
             next_sample=timer_monotonic_us()+delay;
         }
         /* One service-thread writer orders periodic and final records. A
          * preempted session-owner snapshot must not appear after retirement. */
         continuous_events_report(false);
+        f=irq_save();charger_refresh_locked();irq_restore(f);
         /* Retain the independent query watchdog while sleeping between polls.
          * The engaged owner/worker may run through storage service windows. */
         if(!scheduler_wait_timeout(&service.wake,stop_requested,NULL,timer_ticks()+5))
@@ -1495,6 +1535,7 @@ bool battery_service_start(void *rsdp,struct limine_memmap_response *map) {
     }
     owner=OWNER_SERVICE;
     battery_cache_begin(&service.cache,service.cache.value.epoch+1);
+    charger_refresh_locked();
     service.stop=false;service.finishing=false;service.running=true;service.identity=0;service.rsdp=rsdp;service.map=map;
     /* Wait queues retain sleepers from an earlier epoch until they wake. Do
      * not clear their masks when admitting a new lifetime. */
@@ -1510,6 +1551,7 @@ bool battery_service_stop(uint64_t timeout_ms) {
     uint64_t f=irq_save(),epoch=service.cache.value.epoch;
     if(!service.running){irq_restore(f);return true;}
     service.stop=true;if(!runtime.query_receipt.refused)service.cache.value.state=BATTERY_SERVICE_STOPPING;
+    charger_refresh_locked();
     scheduler_wake_all(&service.wake);
     uint64_t caller=scheduler_current_thread_id();
     if(!timeout_ms||!(f&(1ull<<9))||caller==service.identity||caller==runtime.worker.identity){irq_restore(f);return false;}
@@ -2347,9 +2389,17 @@ bool battery_smbus_diagnostic_run(void *rsdp,struct limine_memmap_response *map)
         (uint64_t)!!(final.flags&BATTERY_CACHE_FRESH),(uint64_t)!!(final.flags&BATTERY_CACHE_VALID),
         clean?"yes":"NO",(uint64_t)smbus_capture_parked());
     if(!clean)unsafe("SMBus capture retirement proof");
+    /* Report the already-copied fresh cache only after the worker has retired. */
+    if(exercised && runtime.platform.bounded_samples_only && runtime.platform.query_policy==BATTERY_QUERY_AIR72) {
+        const struct sbs_snapshot *s=&snapshot.sample;
+        console_printf("battery-air71: generation=%u ac=%u soc=%u voltage_uv=%u current_ua=%d capacity=%u full=%u design=%u unit=%u temp_mc=%d valid=%u\n",
+            s->generation,(uint64_t)!!(snapshot.flags&BATTERY_CACHE_AC_PRESENT),(uint64_t)s->relative_soc,
+            s->voltage_uv,s->current_ua,s->remaining_capacity,s->full_capacity,s->design_capacity,
+            (uint64_t)s->capacity_unit,(int64_t)s->temperature_mc,(uint64_t)s->valid);
+    }
     smbus_capture=false;smbus_capture_volume=NULL;return exercised;
 }
-/* Attended Air6,1 consumer of the same parked service. All EC/AML work stays
+/* Attended Air6,1 and Air7,1 consumer of the same parked service. All EC/AML work stays
  * serialized in that service; this loop only reads the cache and prints prompts. */
 bool battery_smbus_transition_diagnostic_run(void *rsdp,struct limine_memmap_response *map) {
     if(query_study || query_capture || smbus_study || smbus_capture || owner!=OWNER_NONE ||
@@ -2598,7 +2648,7 @@ static bool workspace_controls_test(void *rsdp,struct limine_memmap_response *ma
     else if(desktop_session)console_write("battery-home-monitor: begin continuous=yes log_interval_us=5000000 native=explicit-session\n");
     else if(home)console_write(continuous_home?"battery-home-monitor: begin continuous=yes log_interval_us=5000000 native=disabled\n":"battery-home-session: limit=512 per_session=yes startup=disabled\n");
     if(files)console_printf("battery-control-files: begin pending-application-jobs=yes native=%s\n",home?"explicit":"disabled");
-    bool logging=!desktop_home || ((desktop_capture || outer_home_log)?workspace_log_active():desktop_power_test?workspace_log_start_checkpoints():workspace_log_start());
+    bool logging=!desktop_home || ((desktop_capture || display_session || outer_home_log)?workspace_log_active():desktop_power_test?workspace_log_start_checkpoints():workspace_log_start());
     if(desktop_home)console_printf("battery-home-desktop: logging=%s apps=ordinary native=%s\n",logging?"started":"FAILED",desktop_capture?"explicit-capture":desktop_session?"explicit-session":"disabled");
     bool complete=logging && controls_test(rsdp,map,automatic,true,files);
     if(outer_home_log) {
@@ -2606,8 +2656,8 @@ static bool workspace_controls_test(void *rsdp,struct limine_memmap_response *ma
         complete=complete && workspace_log_active();
     } else if(desktop_home) {
         if(!workspace_log_quiesce(5000))unsafe("desktop logger retirement");
-        bool saved=logging && (desktop_capture || workspace_log_stop());
-        if(desktop_capture)console_write("battery-home-desktop: logger_retired=yes final_deferred=yes\n");
+        bool saved=logging && (desktop_capture || display_session || workspace_log_stop());
+        if(desktop_capture || display_session)console_write("battery-home-desktop: logger_retired=yes final_deferred=yes\n");
         else console_printf("battery-home-desktop: logger_retired=yes final_saved=%s\n",saved?"yes":"NO");
         complete=complete && saved;
     }
@@ -2635,6 +2685,15 @@ static bool home_desktop_capture_run(void *rsdp,struct limine_memmap_response *m
     else console_write("battery-home-desktop-capture: begin seconds=180 watchdog_seconds=240 startup=disabled input=none\n");
     bool ok=workspace_controls_test(rsdp,map,false,0,true,true);
     desktop_home=desktop_capture=desktop_transitions=false;
+    return ok;
+}
+/* The outer Home session has already opened the display and owns the log. */
+bool battery_home_display_session_run(void *rsdp,struct limine_memmap_response *map) {
+    if(display_session || desktop_home || desktop_capture || desktop_session || continuous_home ||
+       !workspace_log_active() || !battery_diagnostic_auto_return(false))return false;
+    display_session=desktop_home=desktop_session=true;
+    bool ok=workspace_controls_test(rsdp,map,false,0,true,true);
+    display_session=desktop_home=desktop_session=false;
     return ok;
 }
 /* Explicit ordinary session, never selected by default boot or cache reads.
@@ -2713,7 +2772,25 @@ bool battery_home_session_diagnostic_run(void *rsdp,struct limine_memmap_respons
     bounded_home_session=false;
     return ok;
 }
+/* The disposable charger-preview model overrides this SMBus receipt. */
+__attribute__((weak)) void battery_vm_preview_receipt(void) {}
+
 void acpi_runtime_test_command(const char *args) {
+    bool preview_start=command_is(args,"battery-preview-start");
+    if(preview_start || command_is(args,"battery-preview-stop")) {
+        if(!battery_platform_workspace_study_allowed()) {
+            console_write("battery-preview-test: REFUSED VM-only fixture\n");return;
+        }
+        if(preview_start) {
+            bool admitted=battery_service_start(rsdp_request.response?rsdp_request.response->address:NULL,
+                memmap_request.response);
+            console_write(admitted?"battery-preview-test: started\n":"battery-preview-test: start refused\n");
+        } else if(battery_service_stop(35000)) {
+            battery_vm_preview_receipt();
+            console_write("battery-preview-test: stopped\n");
+        } else console_write("battery-preview-test: stop failed\n");
+        return;
+    }
     if(command_is(args,"battery-home-desktop")) {
         if(!battery_platform_workspace_study_allowed() || desktop_home || continuous_home || workspace_log_active()) {
             console_write("battery-home-desktop: REFUSED VM-only idle logger session\n");return;

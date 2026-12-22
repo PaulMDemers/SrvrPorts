@@ -2,6 +2,7 @@
 #include <srvros/acpi.h>
 #include <srvros/console.h>
 #include <srvros/heap.h>
+#include <srvros/initramfs.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/timer.h>
@@ -9,10 +10,12 @@
 #include <uacpi/uacpi.h>
 #include <uacpi/acpi.h>
 #include <uacpi/context.h>
+#include <uacpi/namespace.h>
 #include <uacpi/osi.h>
 #include <uacpi/tables.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "probe_session.h"
 
 #define COPY_COUNT 64
 #define COPY_BUDGET (4u*1024*1024)
@@ -23,8 +26,14 @@ static size_t copy_count,copy_bytes,heap_bytes;
 static struct { const struct pci_device *device;uint8_t bytes[256]; } pci_copies[32];
 static size_t pci_count;
 static uint64_t root_physical,errors,denied,writes;
-static bool ran;
+static bool ran,initialized;
+static const struct aml_live_ops *live_ops;
 static struct limine_memmap_response *memory_map;
+static struct {
+    bool active;
+    uacpi_namespace_node *cpu;
+    pro81_wake_trace_fn trace;
+} early_wake;
 static void bytes_copy(void *to,const void *from,size_t size) { uint8_t *d=to;const uint8_t *s=from;while(size--) *d++=*s++; }
 static bool contains(uint64_t base,uint64_t size,uint64_t address,uint64_t length) { return address>=base && address-base<=size && length<=size-(address-base); }
 static struct memory_copy *copy_memory(uint64_t address,size_t size,bool region,const void *source) {
@@ -37,6 +46,11 @@ uacpi_status uacpi_kernel_get_rsdp(uacpi_phys_addr *out) { *out=root_physical;re
 void *uacpi_kernel_map(uacpi_phys_addr address,uacpi_size length) {
     if(!length) goto fail;
     for(size_t i=0;i<copy_count;i++) if(contains(copies[i].physical,copies[i].size,address,length)) return copies[i].data+(address-copies[i].physical);
+    if (live_ops) {
+        void *mapped = live_ops->map(address, length);
+        if (mapped) return mapped;
+        goto fail;
+    }
     /* Only firmware-described ACPI storage can supply dynamic AML regions.
      * Copy an entire bounded range once so overlapping fields stay coherent. */
     if(memory_map) for(uint64_t i=0;i<memory_map->entry_count;i++) {
@@ -73,8 +87,44 @@ void uacpi_kernel_stall(uacpi_u8 us) { timer_delay_us(us); }
 void uacpi_kernel_sleep(uacpi_u64 ms) {
     /* The resource probe never needs long firmware sleeps. Record unsupported
      * behavior rather than trusting the result of a skipped sleep. */
-    if(ms>100) { errors++;return; }
-    timer_delay_us(ms*1000);scheduler_yield();
+    if (!early_wake.active) {
+        if (ms > 100) { errors++;return; }
+        timer_delay_us(ms * 1000);
+        scheduler_yield();
+        return;
+    }
+    if (early_wake.trace) early_wake.trace(PRO81_WAK_PNOT_SLEEP_ENTER);
+    uint64_t started = timer_monotonic_us();
+    bool complete = ms <= 100 && timer_delay_us(ms * 1000);
+    if (early_wake.trace)
+        early_wake.trace(complete ? PRO81_WAK_PNOT_SLEEP_COMPLETE : PRO81_WAK_PNOT_SLEEP_FAILED);
+    console_printf("pro81-s3-aml: early-sleep ms=%u elapsed_us=%u complete=%u\n",
+        ms, timer_monotonic_us() - started, (uint64_t)complete);
+    if (!complete) errors++;
+}
+
+/* The kernel link wraps Notify at the interpreter boundary, including
+ * notifications which return without a registered listener. */
+uacpi_status __real_uacpi_notify_all(uacpi_namespace_node *node, uacpi_u64 value);
+uacpi_status __wrap_uacpi_notify_all(uacpi_namespace_node *node, uacpi_u64 value) {
+    if (!early_wake.trace || early_wake.cpu != node || (value != 0x80 && value != 0x81))
+        return __real_uacpi_notify_all(node, value);
+    early_wake.trace(value == 0x80 ? PRO81_WAK_PNOT_NOTIFY_80_ENTER : PRO81_WAK_PNOT_NOTIFY_81_ENTER);
+    uacpi_status result = __real_uacpi_notify_all(node, value);
+    early_wake.trace(value == 0x80 ? PRO81_WAK_PNOT_NOTIFY_80_RETURN : PRO81_WAK_PNOT_NOTIFY_81_RETURN);
+    return result;
+}
+
+uacpi_status aml_probe_execute_early_wake(const char *method, const uacpi_object_array *arguments,
+    const char *notify_path, pro81_wake_trace_fn trace) {
+    early_wake.active = true;
+    early_wake.trace = trace;
+    if (trace) (void)uacpi_namespace_node_find(NULL, notify_path, &early_wake.cpu);
+    uacpi_status result = uacpi_execute(NULL, method, arguments);
+    early_wake.active = false;
+    early_wake.cpu = NULL;
+    early_wake.trace = NULL;
+    return result;
 }
 uacpi_handle uacpi_kernel_create_semaphore(uacpi_u32 units) { uacpi_u32 *s=uacpi_kernel_alloc(sizeof(*s));if(s) *s=units;return s; }
 void uacpi_kernel_free_semaphore(uacpi_handle s) { uacpi_kernel_free(s); }
@@ -101,6 +151,15 @@ uacpi_status uacpi_kernel_handle_firmware_request(uacpi_firmware_request *r) { (
 uacpi_status uacpi_kernel_install_interrupt_handler(uacpi_u32 irq,uacpi_interrupt_handler fn,uacpi_handle ctx,uacpi_handle *out) { (void)irq;(void)fn;(void)ctx;(void)out;denied++;return UACPI_STATUS_DENIED; }
 uacpi_status uacpi_kernel_uninstall_interrupt_handler(uacpi_interrupt_handler fn,uacpi_handle h) { (void)fn;(void)h;return UACPI_STATUS_DENIED; }
 uacpi_status uacpi_kernel_pci_device_open(uacpi_pci_address a,uacpi_handle *out) {
+    if (live_ops) {
+        const struct aml_pci_dword *entry = live_ops->pci_snapshot;
+        if (entry && a.segment == entry->address.segment && a.bus == entry->address.bus &&
+            a.device == entry->address.device && a.function == entry->address.function) {
+            *out = (void *)entry;
+            return UACPI_STATUS_OK;
+        }
+        goto fail;
+    }
     for(size_t i=0;i<pci_count;i++) { const struct pci_device *d=pci_copies[i].device;if(!a.segment&&a.bus==d->bus&&a.device==d->device&&a.function==d->function) { *out=&pci_copies[i];return UACPI_STATUS_OK; } }
     if(a.segment || pci_count==32) goto fail;
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -115,23 +174,57 @@ fail:
 }
 void uacpi_kernel_pci_device_close(uacpi_handle h) { (void)h; }
 #define SNAPSHOT_PCI(bits) \
-uacpi_status uacpi_kernel_pci_read##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits *v) { if(o>256-sizeof(*v)) { denied++;return UACPI_STATUS_DENIED; }bytes_copy(v,((typeof(pci_copies[0]) *)h)->bytes+o,sizeof(*v));return UACPI_STATUS_OK; } \
-uacpi_status uacpi_kernel_pci_write##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits v) { if(o>256-sizeof(v)) { denied++;return UACPI_STATUS_DENIED; }bytes_copy(((typeof(pci_copies[0]) *)h)->bytes+o,&v,sizeof(v));writes++;return UACPI_STATUS_OK; }
+uacpi_status uacpi_kernel_pci_read##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits *v) { \
+    if (live_ops) { \
+        const struct aml_pci_dword *entry = live_ops->pci_snapshot; \
+        if (!entry || h != entry || o != entry->offset || sizeof(*v) != sizeof(entry->value)) { denied++;return UACPI_STATUS_DENIED; } \
+        *v = entry->value;return UACPI_STATUS_OK; \
+    } \
+    if(o>256-sizeof(*v)) { denied++;return UACPI_STATUS_DENIED; } \
+    bytes_copy(v,((typeof(pci_copies[0]) *)h)->bytes+o,sizeof(*v));return UACPI_STATUS_OK; \
+} \
+uacpi_status uacpi_kernel_pci_write##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits v) { \
+    if(live_ops || o>256-sizeof(v)) { denied++;return UACPI_STATUS_DENIED; } \
+    bytes_copy(((typeof(pci_copies[0]) *)h)->bytes+o,&v,sizeof(v));writes++;return UACPI_STATUS_OK; \
+}
 SNAPSHOT_PCI(8) SNAPSHOT_PCI(16) SNAPSHOT_PCI(32)
-uacpi_status uacpi_kernel_io_map(uacpi_io_addr b,uacpi_size n,uacpi_handle *out) { (void)b;(void)n;(void)out;denied++;return UACPI_STATUS_DENIED; }
+uacpi_status uacpi_kernel_io_map(uacpi_io_addr b,uacpi_size n,uacpi_handle *out) {
+    if (live_ops && live_ops->io_map(b, n)) {
+        *out = (void *)(uintptr_t)b;
+        return UACPI_STATUS_OK;
+    }
+    denied++;
+    return UACPI_STATUS_DENIED;
+}
 void uacpi_kernel_io_unmap(uacpi_handle h) { (void)h; }
-#define DENIED_IO(bits) \
-uacpi_status uacpi_kernel_io_read##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits *v) { (void)h;(void)o;(void)v;denied++;return UACPI_STATUS_DENIED; } \
-uacpi_status uacpi_kernel_io_write##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits v) { (void)h;(void)o;(void)v;denied++;return UACPI_STATUS_DENIED; }
-DENIED_IO(8) DENIED_IO(16) DENIED_IO(32)
+#define PROBE_IO(bits) \
+uacpi_status uacpi_kernel_io_read##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits *v) { \
+    uacpi_u64 value = 0; \
+    if (!live_ops || !live_ops->io((uintptr_t)h + o, sizeof(*v), false, &value)) { denied++;return UACPI_STATUS_DENIED; } \
+    *v = value;return UACPI_STATUS_OK; \
+} \
+uacpi_status uacpi_kernel_io_write##bits(uacpi_handle h,uacpi_size o,uacpi_u##bits v) { \
+    uacpi_u64 value = v; \
+    if (!live_ops || !live_ops->io((uintptr_t)h + o, sizeof(v), true, &value)) { denied++;return UACPI_STATUS_DENIED; } \
+    return UACPI_STATUS_OK; \
+}
+PROBE_IO(8) PROBE_IO(16) PROBE_IO(32)
 static bool region_access(void *p,size_t size) {
     for(size_t i=0;i<copy_count;i++) if(copies[i].region && contains((uintptr_t)copies[i].data,copies[i].size,(uintptr_t)p,size)) return true;
     denied++;return false;
 }
-#define SNAPSHOT_MMIO(bits) \
-uacpi_u##bits uacpi_kernel_mmio_read##bits(void *p) { uacpi_u##bits v=0;if(region_access(p,sizeof(v))) bytes_copy(&v,p,sizeof(v));return v; } \
-void uacpi_kernel_mmio_write##bits(void *p,uacpi_u##bits v) { if(region_access(p,sizeof(v))) { bytes_copy(p,&v,sizeof(v));writes++; } }
-SNAPSHOT_MMIO(8) SNAPSHOT_MMIO(16) SNAPSHOT_MMIO(32) SNAPSHOT_MMIO(64)
+#define PROBE_MMIO(bits) \
+uacpi_u##bits uacpi_kernel_mmio_read##bits(void *p) { \
+    uacpi_u##bits v = 0; \
+    if (live_ops) { uacpi_u64 value = 0;if (!live_ops->mmio(p,sizeof(v),false,&value)) denied++;return value; } \
+    if (region_access(p,sizeof(v))) bytes_copy(&v,p,sizeof(v)); \
+    return v; \
+} \
+void uacpi_kernel_mmio_write##bits(void *p,uacpi_u##bits v) { \
+    if (live_ops) { uacpi_u64 value = v;if (!live_ops->mmio(p,sizeof(v),true,&value)) denied++;return; } \
+    if (region_access(p,sizeof(v))) { bytes_copy(p,&v,sizeof(v));writes++; } \
+}
+PROBE_MMIO(8) PROBE_MMIO(16) PROBE_MMIO(32) PROBE_MMIO(64)
 static void evaluate(const char *path) {
     console_printf("aml-probe: evaluating %s start_us=%u\n",path,timer_monotonic_us());
     uacpi_object *object=NULL;uacpi_status st=uacpi_eval_simple(NULL,path,&object);
@@ -148,10 +241,9 @@ static void evaluate(const char *path) {
     } else console_printf("type=%s\n",uacpi_object_type_to_string(uacpi_object_get_type(object)));
     if(object) uacpi_object_unref(object);
 }
-bool aml_probe_run(void *rsdp,struct limine_memmap_response *map) {
+bool aml_probe_open(void *rsdp,struct limine_memmap_response *map,const struct aml_live_ops *live) {
     if(ran || !rsdp || !map || !timer_reference_ready()) return false;
-    ran=true;memory_map=map;
-    console_write("aml-probe: isolated uACPI 7.0.0; private firmware/PCI snapshots, no EC/SCI or hardware writes\n");
+    ran=true;memory_map=map;live_ops=live;
     uint64_t started=timer_monotonic_us();
     root_physical=(uintptr_t)rsdp-pmm_hhdm_offset();
     if(!copy_memory(root_physical,sizeof(struct acpi_rsdp),false,rsdp)) { errors++;goto done; }
@@ -160,8 +252,9 @@ bool aml_probe_run(void *rsdp,struct limine_memmap_response *map) {
         if(!copy_memory(table->physical_address,table->length,false,pmm_phys_to_virt(table->physical_address))) { errors++;goto done; }
     }
     console_printf("aml-probe: stage=initialize copied_bytes=%u copies=%u start_us=%u\n",(uint64_t)copy_bytes,(uint64_t)copy_count,timer_monotonic_us());
+    initialized=true;
     uacpi_status st=uacpi_initialize(UACPI_FLAG_NO_ACPI_MODE|UACPI_FLAG_BAD_CSUM_FATAL|UACPI_FLAG_BAD_TBL_SIGNATURE_FATAL|UACPI_FLAG_PROACTIVE_TBL_CSUM);
-    if(st) { console_printf("aml-probe: initialize=%s\n",uacpi_status_to_string(st));errors++;goto reset; }
+    if(st) { console_printf("aml-probe: initialize=%s\n",uacpi_status_to_string(st));errors++;goto done; }
     console_printf("aml-probe: stage=initialized heap_bytes=%u elapsed_us=%u\n",(uint64_t)heap_bytes,timer_monotonic_us()-started);
     uacpi_context_set_loop_timeout(1);uacpi_context_set_max_call_stack_depth(32);
     /* Explicitly select only the Apple firmware branch for this probe. This
@@ -170,8 +263,74 @@ bool aml_probe_run(void *rsdp,struct limine_memmap_response *map) {
     uacpi_install_interface("Darwin",UACPI_INTERFACE_KIND_VENDOR);
     console_write("aml-probe: stage=namespace-load\n");
     st=uacpi_namespace_load();
-    if(st) { console_printf("aml-probe: load=%s\n",uacpi_status_to_string(st));errors++;goto reset; }
+    if(st) { console_printf("aml-probe: load=%s\n",uacpi_status_to_string(st));errors++;goto done; }
     console_printf("aml-probe: stage=namespace-loaded heap_bytes=%u elapsed_us=%u\n",(uint64_t)heap_bytes,timer_monotonic_us()-started);
+    if (aml_probe_clean()) return true;
+    console_printf("aml-probe: namespace rejected errors=%u denied=%u\n",errors,denied);
+done:
+    aml_probe_close();
+    return false;
+}
+bool aml_probe_clean(void) { return !errors && !denied; }
+bool aml_probe_close(void) {
+    if (initialized) uacpi_state_reset();
+    initialized=false;
+    live_ops=NULL;
+    for(size_t i=0;i<copy_count;i++) kfree(copies[i].data);
+    copy_count=copy_bytes=0;memory_map=NULL;
+    return aml_probe_clean() && !heap_bytes;
+}
+
+/* A platform that has also restored its hardware can explicitly reuse the
+ * adapter. The ordinary isolated probe keeps its one-shot policy. */
+bool aml_probe_rearm(void) {
+    if (!ran || initialized || live_ops || memory_map || copy_count || copy_bytes ||
+        heap_bytes || early_wake.active || early_wake.cpu || early_wake.trace || !aml_probe_clean())
+        return false;
+    pci_count = 0;
+    root_physical = writes = 0;
+    ran = false;
+    return true;
+}
+
+static bool pnot_fixture_cycle(void *rsdp, const struct limine_memmap_response *map,
+    const void *aml, pro81_wake_trace_fn trace) {
+    if (!aml_probe_open(rsdp, (struct limine_memmap_response *)map, NULL)) return false;
+    uacpi_table table;
+    uacpi_status status = uacpi_table_install((void *)aml, &table);
+    if (status == UACPI_STATUS_OK) {
+        status = uacpi_table_load(table.index);
+        uacpi_table_unref(&table);
+    }
+    if (status == UACPI_STATUS_OK)
+        status = aml_probe_execute_early_wake("\\PWAK", NULL, "\\PNCP", trace);
+    bool clean = aml_probe_close();
+    console_printf("s3-fixture: pnot_aml_status=%s clean=%u\n",
+        uacpi_status_to_string(status), (uint64_t)clean);
+    return status == UACPI_STATUS_OK && clean;
+}
+
+bool pro81_pnot_q35_fixture(void *rsdp, const struct limine_memmap_response *map,
+    pro81_wake_trace_fn trace) {
+    const struct initramfs_file *aml = initramfs_find("/pnot-fixture.aml");
+    if (!aml || aml->size < sizeof(struct acpi_sdt_hdr)) return false;
+    const struct acpi_sdt_hdr *header = (const void *)aml->data;
+    if (header->length != aml->size ||
+        header->signature[0] != 'S' || header->signature[1] != 'S' ||
+        header->signature[2] != 'D' || header->signature[3] != 'T') return false;
+    bool repeated = pnot_fixture_cycle(rsdp, map, aml->data, trace) &&
+        aml_probe_rearm() && pnot_fixture_cycle(rsdp, map, aml->data, NULL);
+    console_printf("s3-fixture: aml_reopened=%u\n", (uint64_t)repeated);
+    return repeated;
+}
+
+bool aml_probe_run(void *rsdp,struct limine_memmap_response *map) {
+    console_write("aml-probe: isolated uACPI 7.0.0; private firmware/PCI snapshots, no EC/SCI or hardware writes\n");
+    uint64_t started=timer_monotonic_us();
+    if (!aml_probe_open(rsdp,map,NULL)) {
+        aml_probe_close();
+        return false;
+    }
     uacpi_namespace_node *node=NULL;
     if(uacpi_namespace_node_find(NULL,"\\_SB.PCI0.LPCB.EC",&node)==UACPI_STATUS_OK) {
         static const char *const paths[]={"\\PINI","\\OSDW","\\_SB.PCI0.LPCB.EC._HID","\\_SB.PCI0.LPCB.EC._CRS",
@@ -179,13 +338,10 @@ bool aml_probe_run(void *rsdp,struct limine_memmap_response *map) {
             "\\_SB.PCI0.LPCB.EC.SMB0._EC","\\_SB.PCI0.LPCB.EC.SMB0.SBS0._HID","\\_SB.PCI0.LPCB.EC.SMB0.SBS0._SBS"};
         for(size_t i=0;i<sizeof(paths)/sizeof(*paths);i++) evaluate(paths[i]);
     } else console_write("aml-probe: MacBook EC namespace absent; no battery provider\n");
-reset:
     console_write("aml-probe: stage=reset\n");
-    uacpi_state_reset();
-done:
+    uint64_t copied = copy_bytes;
+    bool clean = aml_probe_close();
     console_printf("aml-probe: completed elapsed_us=%u copied_bytes=%u errors=%u denied=%u snapshot_writes=%u heap_remaining=%u; physical battery NOT_TESTED\n",
-        timer_monotonic_us()-started,(uint64_t)copy_bytes,errors,denied,writes,(uint64_t)heap_bytes);
-    for(size_t i=0;i<copy_count;i++) kfree(copies[i].data);
-    copy_count=copy_bytes=0;memory_map=NULL;
-    return errors==0 && denied==0 && heap_bytes==0;
+        timer_monotonic_us()-started,copied,errors,denied,writes,(uint64_t)heap_bytes);
+    return clean;
 }

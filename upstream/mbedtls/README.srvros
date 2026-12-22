@@ -1,0 +1,12 @@
+Mbed TLS 3.6.8 LTS
+
+Official source distribution downloaded unmodified on 2026-12-22.
+https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+
+SHA-256 from the upstream release announcement, verified at import.
+https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8
+bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b  mbedtls-3.6.8.tar.bz2
+
+See LICENSE inside the archive for Apache-2.0 OR GPL-2.0-or-later terms.
+Individual files retain their original notices. SrvrOS build and platform
+adaptations live under ../../srvros/mbedtls/.

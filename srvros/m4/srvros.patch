@@ -1,0 +1,209 @@
+--- a/m4.h
++++ b/m4.h
+@@ -48,17 +48,7 @@
+ #include <string.h>
+ #include <sys/types.h>
+ 
+-#include "binary-io.h"
+-#include "cloexec.h"
+-#include "close-stream.h"
+-#include "error.h"
+-#include "exit.h"
+-#include "obstack.h"
+-#include "stdio--.h"
+-#include "stdlib--.h"
+-#include "unistd--.h"
+-#include "verror.h"
+-#include "xalloc.h"
++#include "srvros.h"
+ 
+ /* If FALSE is defined, we presume TRUE is defined too.  In this case,
+    merely typedef boolean as being int.  Or else, define these all.  */
+--- a/m4.c
++++ b/m4.c
+@@ -173,6 +173,7 @@
+       fputs ("\
+ \n\
+ Limits control:\n\
++  -g, --gnu                    re-enable GNU extensions\n\
+   -G, --traditional            suppress all GNU extensions\n\
+   -H, --hashsize=PRIME         set symbol lookup hash table size [509]\n\
+   -L, --nesting-limit=NUMBER   change artificial nesting limit [1024]\n\
+@@ -236,6 +237,7 @@
+   {"error-output", required_argument, NULL, 'o'},
+   {"fatal-warnings", no_argument, NULL, 'E'},
+   {"freeze-state", required_argument, NULL, 'F'},
++  {"gnu", no_argument, NULL, 'g'},
+   {"hashsize", required_argument, NULL, 'H'},
+   {"include", required_argument, NULL, 'I'},
+   {"interactive", no_argument, NULL, 'e'},
+@@ -264,9 +266,9 @@
+ int retcode;
+ 
+ #ifdef ENABLE_CHANGEWORD
+-#define OPTSTRING "B:D:EF:GH:I:L:N:PQR:S:T:U:W:d::el:o:st:"
++#define OPTSTRING "B:D:EF:gGH:I:L:N:PQR:S:T:U:W:d::el:o:st:"
+ #else
+-#define OPTSTRING "B:D:EF:GH:I:L:N:PQR:S:T:U:d::el:o:st:"
++#define OPTSTRING "B:D:EF:gGH:I:L:N:PQR:S:T:U:d::el:o:st:"
+ #endif
+ 
+ int
+@@ -337,6 +339,10 @@
+ 	frozen_file_to_write = optarg;
+ 	break;
+ 
++      case 'g':
++	no_gnu_extensions = 0;
++	break;
++
+       case 'G':
+ 	no_gnu_extensions = 1;
+ 	break;
+--- a/format.c
++++ b/format.c
+@@ -22,7 +22,6 @@
+ /* printf like formatting for m4.  */
+ 
+ #include "m4.h"
+-#include "xvasprintf.h"
+ 
+ /* Simple varargs substitute.  */
+ 
+--- a/freeze.c
++++ b/freeze.c
+@@ -58,7 +58,7 @@
+ 
+   if (file = fopen (name, O_BINARY ? "wb" : "w"), !file)
+     {
+-      M4ERROR ((warning_status, errno, name));
++      M4ERROR ((warning_status, errno, "%s", name));
+       return;
+     }
+ 
+--- a/input.c
++++ b/input.c
+@@ -77,6 +77,8 @@
+       struct
+ 	{
+ 	  char *string;		/* string value */
++	  const char *origin;	/* definition site of deferred input */
++	  int line;
+ 	}
+       u_s;
+       struct
+@@ -108,6 +110,9 @@
+ 
+ /* Wrapup input stack.  */
+ static struct obstack *wrapup_stack;
++/* A wrapup token may remain live after lookahead has popped its text.
++   Preserve filenames across both normal and nested wrapup stacks.  */
++static struct obstack wrapup_names;
+ 
+ /* Current stack, from input or wrapup.  */
+ static struct obstack *current_input;
+@@ -237,6 +242,7 @@
+   next = (input_block *) obstack_alloc (current_input,
+ 					sizeof (struct input_block));
+   next->type = INPUT_STRING;
++  next->u.u_s.origin = NULL;
+   return current_input;
+ }
+ 
+@@ -287,6 +293,9 @@
+ 				     sizeof (struct input_block));
+   i->prev = wsp;
+   i->type = INPUT_STRING;
++  i->u.u_s.origin = obstack_copy0 (&wrapup_names, current_file,
++                                   strlen (current_file));
++  i->u.u_s.line = current_line;
+   i->u.u_s.string = obstack_copy0 (wrapup_stack, s, strlen (s));
+   wsp = i;
+ }
+@@ -378,6 +387,9 @@
+ 
+   if (wsp == NULL)
+     {
++      obstack_free (&wrapup_names, NULL);
++      current_file = "";
++      current_line = 0;
+       obstack_free (wrapup_stack, NULL);
+       free (wrapup_stack);
+       return FALSE;
+@@ -471,7 +483,7 @@
+ `-------------------------------------------------------------------------*/
+ 
+ #define next_char() \
+-  (isp && isp->type == INPUT_STRING && isp->u.u_s.string[0]		\
++  (isp && isp->type == INPUT_STRING && !isp->u.u_s.origin && isp->u.u_s.string[0]		\
+    ? to_uchar (*isp->u.u_s.string++)					\
+    : next_char_1 ())
+ 
+@@ -494,7 +506,13 @@
+       switch (isp->type)
+ 	{
+ 	case INPUT_STRING:
+-	  ch = to_uchar (*isp->u.u_s.string++);
++	  if (isp->u.u_s.origin)
++            {
++              current_file = isp->u.u_s.origin;
++              current_line = isp->u.u_s.line;
++              isp->u.u_s.origin = NULL;
++            }
++          ch = to_uchar (*isp->u.u_s.string++);
+ 	  if (ch != '\0')
+ 	    return ch;
+ 	  break;
+@@ -626,6 +644,7 @@
+   current_line = 0;
+ 
+   obstack_init (&token_stack);
++  obstack_init (&wrapup_names);
+ 
+   current_input = (struct obstack *) xmalloc (sizeof (struct obstack));
+   obstack_init (current_input);
+--- a/obstack.c
++++ b/obstack.c
+@@ -101,7 +101,7 @@
+ # ifdef _LIBC
+ int obstack_exit_failure = EXIT_FAILURE;
+ # else
+-#  include "exitfail.h"
++#  define exit_failure EXIT_FAILURE
+ #  define obstack_exit_failure exit_failure
+ # endif
+ 
+--- a/regex_internal.h
++++ b/regex_internal.h
+@@ -28,7 +28,7 @@
+ #include <string.h>
+ 
+ #ifndef _LIBC
+-# include "strcase.h"
++# include <strings.h>
+ #endif
+ 
+ #if defined HAVE_LANGINFO_H || defined HAVE_LANGINFO_CODESET || defined _LIBC
+@@ -466,7 +466,9 @@
+ #define re_string_skip_bytes(pstr,idx) ((pstr)->cur_idx += (idx))
+ #define re_string_set_index(pstr,idx) ((pstr)->cur_idx = (idx))
+ 
+-#include <alloca.h>
++#ifndef alloca
++# define alloca(n) malloc(n)
++#endif
+ 
+ #ifndef _LIBC
+ # if HAVE_ALLOCA
+--- a/regex_internal.c
++++ b/regex_internal.c
+@@ -902,6 +902,9 @@
+ internal_function
+ re_node_set_alloc (re_node_set *set, Idx size)
+ {
++  /* Empty DFA states are valid. SrvrOS malloc (0) returns NULL. */
++  if (size == 0)
++    size = 1;
+   set->alloc = size;
+   set->nelem = 0;
+   set->elems = re_malloc (Idx, size);
