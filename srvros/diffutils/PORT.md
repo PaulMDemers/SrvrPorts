@@ -46,3 +46,7 @@ only documentation, with runtime hashes and source equivalence recorded by OS
 integration. Partial stdout may remain on failure/cancellation; sampled mappings
 are not RSS/true peak. No shared libc/kernel change or fake capability.
 No physical-device or user-study acceptance. Retain earlier failed receipts.
+
+The compatibility header keeps its wide-string concatenation helper under
+a port-local name so older SDKs and the native libc declaration of
+`wcscat` can both be used.
