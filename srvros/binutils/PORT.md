@@ -34,6 +34,54 @@ and a suitable linker script. A generic static ELF link on Linux does
 not verify compatibility with the SrvrOS loader. Dynamic linking, other
 architectures and wider GNU toolchain compatibility are untested.
 
+## Live system
+
+With the matching [portkit](../portkit/PORT.md) and the 22,716,802-byte
+release archive cached under `/out/distfiles`, run
+
+```sh
+srvrports install binutils
+srvrports check binutils
+```
+
+The first build extracts the 239 regular files in `live.files`, applies
+`srvros.patch` and uses the system compiler to build `live.c`. This helper
+prepares the headers, the x86-64 emulation and a shell recipe based on
+the same `sources` list as the developer-volume build. It streams the
+large BFD and opcode headers to limit heap use. The four commands build
+in `bin/` and install in `/out/local/bin`. Allow about 35 MiB in the work
+tree, plus space for the release archive and installed copies.
+
+The live shell supports a subset of the upstream script generator's
+features. The helper selects the C fragments for x86-64 ELF directly
+from the release templates, including its PLT options. `scripts.h`
+supplies embedded layouts for relocatable objects, static applications
+and self-contained shared modules. Use `-z max-page-size=4096` for SrvrOS
+loads. For static applications supply the startup object and libraries
+explicitly or use the matched GCC driver. An explicit `-T` script
+overrides the embedded layout. PIE, alternate linker emulations and
+general-purpose dynamic executable support are outside this profile.
+
+The live recipe runs the smoke test below, links `square.so` with
+`-shared -z noexecstack --hash-style=sysv -z max-page-size=4096`, opens
+it with `dlopen`, resolves and calls `srvr_square`, then closes it.
+Look for `GNU_BINUTILS_OK`, `GNU_MODULE_OK` and `BINUTILS_LIVE_OK`.
+Use an image with the matching SDK's module loader.
+
+On x86-64 Linux with cached sources, the matching host `unpack`, GCC
+and GNU build tools, check the live recipe from the OS root with
+
+```sh
+python3 -B ports/srvros/binutils/test_live.py --unpack build/foundation/unpack/unpack
+```
+
+Pass `--archive PATH` for a separate release cache and `--cc PATH` to
+also cross-link the SrvrOS tools. The test compares the generated
+headers, compiler commands and ELF emulation with the regular SDK stage,
+allowing for installation paths and the embedded linker scripts. It
+runs the live smoke test on Linux and uses the OS loader harness for
+modules with local data, relative relocations and BSS.
+
 ## Build
 
 From the matched OS root on x86-64 Linux with Python 3.11+, GCC, sh and sed,
