@@ -1,0 +1,154 @@
+--- a/include/machines.h
++++ b/include/machines.h
+@@ -40,1 +40,2 @@
+-	_(openbsd) \
++	_(openbsd) \
++	_(srvros) \
+--- a/src/amalgam.c
++++ b/src/amalgam.c
+@@ -4,1 +4,8 @@
+- */
++ */
++
++/* Keep the protocol helpers separate from the SrvrOS syscall wrappers. */
++#define srv_write muon_srv_write
++#define srv_read muon_srv_read
++#ifdef __TINYC__
++#define MUON_UNREACHABLE abort()
++#endif
+@@ -117,1 +123,0 @@
+-#include "memmem.c"
+--- a/src/arena.c
++++ b/src/arena.c
+@@ -223,1 +223,1 @@
+-		a->params.block_size = (4 * 1024 * 1024) - sizeof(struct ar_block);
++		a->params.block_size = (128 * 1024) - sizeof(struct ar_block);
+--- a/src/functions/compiler.c
++++ b/src/functions/compiler.c
+@@ -1731,1 +1731,1 @@
+-	const struct str known[] = {
++	const struct str known[5] = {
+--- a/src/functions/kernel/dependency.c
++++ b/src/functions/kernel/dependency.c
+@@ -1917,1 +1917,1 @@
+-		const struct str to_dedup[] = {
++		const struct str to_dedup[3] = {
+--- a/src/functions/modules/subprojects.c
++++ b/src/functions/modules/subprojects.c
+@@ -372,1 +372,1 @@
+-			timer_sleep(((double)SLEEP_TIME / 10.0) - loop_dur_ns);
++			timer_sleep((int64_t)(((double)SLEEP_TIME / 10.0) - loop_dur_ns));
+--- a/src/lang/string.c
++++ b/src/lang/string.c
+@@ -730,1 +730,1 @@
+-	const struct str seps[] = { STR("\n"), STR("\r\n"), STR("\r") };
++	const struct str seps[3] = { STR("\n"), STR("\r\n"), STR("\r") };
+--- a/src/lang/vm.c
++++ b/src/lang/vm.c
+@@ -2221,1 +2221,1 @@
+-			const struct str false_strs[] = {
++			const struct str false_strs[7] = {
+--- a/src/machines.c
++++ b/src/machines.c
+@@ -111,1 +111,2 @@
+-	case machine_system_darwin: return "xnu";
++	case machine_system_darwin: return "xnu";
++	case machine_system_srvros: return "srvros";
+@@ -147,1 +148,2 @@
+-		{ "openbsd", machine_system_openbsd },
++		{ "openbsd", machine_system_openbsd },
++		{ "srvros", machine_system_srvros },
+--- a/src/platform/posix/init.c
++++ b/src/platform/posix/init.c
+@@ -28,1 +27,0 @@
+-		case SIGBUS: name = "bus error"; break;
+@@ -51,1 +49,0 @@
+-	platform_sigaction(SIGBUS);
+--- a/src/script/runtime/toolchains.meson
++++ b/src/script/runtime/toolchains.meson
+@@ -1177,1 +1177,25 @@
+-)
++)
++
++# SrvrOS cc uses the POSIX linker driver and GCC-style dependency files.
++toolchain.register_compiler(
++    'srvros',
++    inherit: 'posix',
++    exe: {'c': 'cc'},
++    linker: 'ld-posix',
++    archiver: 'ar-posix',
++    detect: func(out str) -> int
++        return 'SrvrOS cc (TinyCC' in out ? 100 : 0
++    endfunc,
++    handlers: {
++        'debug': [],
++        'optimization': [],
++        'pic': [],
++        'define': func(_c compiler, s str) -> list[str]
++            return ['-D' + s]
++        endfunc,
++        'deps': func(_c compiler, target str, depfile str) -> list[str]
++            return ['-MMD', '-MQ', target, '-MF', depfile]
++        endfunc,
++        'deps_type': ['gcc'],
++    },
++)
+--- a/src/version.c.in
++++ b/src/version.c.in
+@@ -11,5 +11,5 @@
+-	.version = "@version@",
+-	.vcs_tag = "@vcs_tag@",
+-	.meson_compat = "@meson_compat@.99",
+-	.platform = "@platform@",
+-	.compiler = "@compiler@",
++	.version = "0.7.1",
++	.vcs_tag = "srvros",
++	.meson_compat = "1.11.99",
++	.platform = "srvros",
++	.compiler = "tinycc",
+--- a/tools/embedder.c
++++ b/tools/embedder.c
+@@ -8,1 +8,1 @@
+-#include <assert.h>
++#include <string.h>
+@@ -29,1 +29,1 @@
+-		printf("%hhd, ", (signed char)c);
++		printf("%d, ", (signed char)c);
+@@ -39,1 +39,2 @@
+-	return fclose(f) == 0;
++	bool ok = !ferror(f);
++	return fclose(f) == 0 && ok;
+@@ -43,1 +44,1 @@
+-main(int argc, char *const argv[])
++main(void)
+@@ -45,12 +46,13 @@
+-	assert(argc >= 1);
+-	assert(((argc - 1) & 1) == 0 && "you must pass an even number of arguments");
+-
+-	printf("uint32_t embedded_len = %d;\n"
+-	       "\n"
+-	       "static struct embedded_file embedded[] = {\n",
+-		(argc - 1) / 2);
+-
+-	uint32_t i;
+-	for (i = 1; i < (uint32_t)argc; i += 2) {
+-		if (!embed(argv[i], argv[i + 1])) {
+-			return 1;
++	/* Keep the complete script list out of the guest shell's command line. */
++	char line[512];
++	const char prefix[] = "src/script/";
++	unsigned count = 0;
++	setvbuf(stdout, NULL, _IOFBF, BUFSIZ);
++	puts("static struct embedded_file embedded[] = {");
++	while (fgets(line, sizeof(line), stdin)) {
++		line[strcspn(line, "\r\n")] = 0;
++		if (strncmp(line, prefix, sizeof(prefix) - 1) == 0) {
++			if (!embed(line, line + sizeof(prefix) - 1)) {
++				return 1;
++			}
++			++count;
+@@ -59,2 +61,2 @@
+-
+-	printf("};\n");
++	printf("};\nstatic uint32_t embedded_len = %u;\n", count);
++	return count != 22 || ferror(stdin) || fflush(stdout) || ferror(stdout);
