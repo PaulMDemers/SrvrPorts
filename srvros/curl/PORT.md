@@ -24,9 +24,13 @@ Use an explicit CA file. No CA bundle ships with this port. The diagnostic
 requires HTTPS, validates both the certificate chain and hostname, and
 disables proxies and redirects. The library also supports plain HTTP.
 The configuration omits IPv6, asynchronous DNS, HTTP/2, HTTP/3, compression
-libraries, cookies, multipart MIME, non-HTTP protocols and the curl CLI.
+libraries, cookies, multipart MIME and non-HTTP protocols.
 Use single-threaded callers. A synchronous resolver can outlast libcurl
 timeouts when `CURLOPT_NOSIGNAL` is enabled.
+
+The self-hosted image also builds the [curl command](cli/PORT.md) with
+this library and uses the system CA bundle by default. Its staging step
+adds `--cli` to include the command sources and adapter.
 
 ## Build
 

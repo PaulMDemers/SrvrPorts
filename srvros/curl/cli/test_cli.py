@@ -40,10 +40,16 @@ def build_cli(work, mbed, unpack):
     system.mkdir(parents=True)
     (system / "mbedtls").symlink_to(mbed, target_is_directory=True)
     # Build the same libcurl profile and verify the release digest before unpack.
-    build(system / "curl", mbed)
-    script = (HERE / "build.sh").read_text()
+    build(system / "curl", mbed, cli=True)
+    script = (system / "curl/cli.sh").read_text()
+    assert script == (HERE / "build.sh").read_text()
+    assert not (system / "curl/src/tool_hugehelp.c").exists()
     for line in script.splitlines():
-        assert len(line.replace("$cc", "/build/sdk/net/cc")) <= 255
+        expanded = line.replace("$cc", "/build/sdk/net/cc")
+        expanded = expanded.replace("$library", "../../sdk/system/curl")
+        expanded = expanded.replace("$tls", "../../sdk/system/mbedtls")
+        expanded = expanded.replace("$adapter", "/out/ports/srvros/curl/cli/main.c")
+        assert len(expanded.replace("$command", "/build/curl")) <= 255
         assert len(line.split()) <= 16
     script = script.replace("cc=/build/sdk/net/cc", "cc=cc")
     script = script.replace("$cc ", "$cc -std=gnu11 ")
@@ -56,9 +62,15 @@ def build_cli(work, mbed, unpack):
     assert "Protocols: http https" in result.stdout
     print(result.stdout, end="")
     assert list((work / "curl-src").iterdir()) == [work / "curl-src/src"]
+    # The image rebuild must run offline using only the staged sources.
+    (work / "unpack").unlink()
+    onboard = subprocess.run(["sh", "-s", "onboard"], cwd=work, input=script, text=True,
+                             stdout=subprocess.PIPE, check=True)
+    assert onboard.stdout.strip() == result.stdout[result.stdout.index("curl 8.24.0"):].strip()
+    assert b"/etc/ssl/certs/ca-certificates.crt" in (system / "curl/curl").read_bytes()
 
 
-def exercise(work, version):
+def exercise(work, program, version):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = context.maximum_version = version
     context.load_cert_chain(work / "server.pem", work / "server.key")
@@ -70,7 +82,7 @@ def exercise(work, version):
 
         def fetch(code, *options, path="/demo", host="localhost", env=None):
             url = f"https://{host}:{server.server_port}{path}"
-            result = subprocess.run([work / "curl", "-q", "-fsSL", "--proto", "=https",
+            result = subprocess.run([work / program, "-q", "-fsSL", "--proto", "=https",
                                      *options, url], env=env or {}, cwd=work, timeout=15,
                                     capture_output=True)
             assert result.returncode == code, result
@@ -94,7 +106,7 @@ def exercise(work, version):
         finally:
             server.shutdown()
             worker.join()
-    print(f"curl {version.name} download, HTTP status and certificate checks passed")
+    print(f"{program} {version.name} download, HTTP status and certificate checks passed")
 
 
 if __name__ == "__main__":
@@ -106,5 +118,6 @@ if __name__ == "__main__":
         work = Path(folder)
         build_cli(work, args.mbedtls.resolve(), args.unpack.resolve())
         certificates(work)
-        for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
-            exercise(work, version)
+        for program in ("curl", "sdk/system/curl/curl"):
+            for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                exercise(work, program, version)

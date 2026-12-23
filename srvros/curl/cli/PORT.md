@@ -8,7 +8,22 @@ the license. The CLI build follows `src/Makefile.inc` and omits the
 optional embedded manual. `main.c` selects the system CA bundle before
 calling the upstream entry point.
 
-## Native use
+## Self-hosted image
+
+The image includes `/fat/bin/curl`. Set `URL` to the HTTPS release URL
+and use a fresh output path.
+
+```sh
+/fat/bin/curl -q --version
+/fat/bin/curl -q -fsSL --proto =https -o /build/release.tar.xz "$URL"
+```
+
+The image build runs `sh cli.sh onboard` in `/build/sdk/system/curl`
+after building libcurl. It uses the staged sources and prints
+`SELFHOST_CURL_HTTPS` after the version check. Running the installed
+command requires no SDK build or source checkout.
+
+## Standalone native build
 
 After the native network SDK build, ensure `/build/unpack` supports
 `--subtree` and that `/build/curl-src` is free. The recipe reads the
@@ -23,9 +38,11 @@ sh /out/ports/srvros/curl/cli/build.sh
 /build/curl -q -fsSL --proto =https -o /build/release.tar.xz "$URL"
 ```
 
-Set `URL` to the HTTPS release URL. Use a fresh output path. The command
-above ignores user curl configuration, follows HTTPS redirects, rejects
-HTTP error statuses and writes the response to the named file. Check exit
+## Download behavior
+
+Both download commands ignore user curl configuration, follow HTTPS
+redirects, reject HTTP error statuses and write the response to the
+named file. Check exit
 status and the expected release digest before use. Interrupted downloads
 can leave partial output. Without `--proto =https`, the upstream command
 also supports plain HTTP.
@@ -48,11 +65,11 @@ python3 tools/portkit/unpack/test_unpack.py --output build/foundation/unpack/unp
 python3 -B ports/srvros/curl/cli/test_cli.py build/ports/mbedtls-linux build/foundation/unpack/unpack
 ```
 
-The test rebuilds the pinned library and command, then runs a loopback
-HTTPS server with temporary certificates for TLS 1.2 and 1.3. Check
-stdout, file contents, HTTPS redirects, refusal of a redirect to HTTP,
-HTTP 404 with `-f` (exit 22), wrong CA and wrong hostname (exit 60).
-The two certificate failures must send no HTTP requests.
+The test rebuilds the pinned library and both variants of the command,
+then runs a loopback HTTPS server with temporary certificates for TLS 1.2
+and 1.3. It checks stdout, file contents, HTTPS redirects, refusal of a
+redirect to HTTP, HTTP 404 with `-f` (exit 22), wrong CA and wrong hostname
+(exit 60). The two certificate failures must send no HTTP requests.
 
 For a separate guest check, run the native build, confirm the version
 reports curl and libcurl 8.24.0 with Mbed TLS 3.6.8, then exercise the

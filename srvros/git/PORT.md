@@ -169,7 +169,8 @@ converted-buffer fallback also uses the stream API for large output.
 
 There is no fixed HTTPS pack, object count or expanded-byte budget in
 this profile. Available storage, Git's format constraints, the guest
-address space and exFAT's 8,192 entries per mount still apply. Delta
+address space and the kernel's shared 32,768-node VFS budget still
+apply. Older exFAT kernels also impose 8,192 files per mount. Delta
 reconstruction and some filters need memory proportional to object
 size. Discovery, push bodies and push responses retain their 16 MiB
 limit. Fetches may leave overlapping packs. Automatic repacking is
