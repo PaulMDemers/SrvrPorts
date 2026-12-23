@@ -119,7 +119,9 @@ phony rules for included headers. Use one dependency file and one target,
 and keep output paths distinct from inputs and included headers. Avoid
 hash signs, colons and line breaks in filenames with this GCC version.
 Compiler and assembler failures leave the previous object and dependency
-file in place. Raw assembly has no preprocessor dependencies.
+file in place. If the object rename fails before taking effect, the driver
+restores the previous dependency file or removes the new rule. Raw assembly
+has no preprocessor dependencies.
 
 ## Optional GNU assembler and linker
 

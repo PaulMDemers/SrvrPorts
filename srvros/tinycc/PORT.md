@@ -56,8 +56,9 @@ of them. `-MMD` omits header paths beginning with the matched SDK's
 `include/` directory. Names containing spaces, tabs, dollar signs and
 hash signs are escaped. Avoid colons, backslashes and line breaks in paths.
 The driver writes the dependency file through a temporary file before
-publishing the object. A compile or dependency write failure preserves
-the old object.
+publishing the object. If the object rename fails before taking effect,
+the driver restores the previous dependency file or removes the new rule.
+An I/O error reported after the rename leaves the new pair together.
 
 ## Live system and developer volume
 

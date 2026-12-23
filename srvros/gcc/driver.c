@@ -151,6 +151,41 @@ static int temporary(const char *out, char *path, const char *suffix) {
     return 0;
 }
 
+/* Both SDK builders stage this driver as a standalone source. Keep the old
+ * rule until the object rename commits. SrvrOS can report an I/O error
+ * after publishing a rename, in which case the source name is gone. */
+static int publish_pair(const char *object, const char *out, int new_output,
+                        const char *rule, const char *dep) {
+    struct stat st;
+    char backup[PATH_BYTES];
+    int old = !stat(dep, &st);
+    if (old) {
+        int n = snprintf(backup, sizeof backup, "%s.XXXXXX", dep);
+        if (n < 0 || n >= (int)sizeof backup) return 1;
+        int fd = mkstemp(backup);
+        if (fd < 0) return 1;
+        if (close(fd) || rename(dep, backup)) {
+            if (stat(dep, &st) && errno == ENOENT) goto restore;
+            unlink(backup);
+            return 1;
+        }
+    } else if (errno != ENOENT) return 1;
+
+    if (rename(rule, dep)) goto restore;
+    /* Two spellings of a new file have no inode to compare until now. */
+    if (new_output && !stat(out, &st)) goto restore;
+    int failed = rename(object, out);
+    if (failed && (!stat(object, &st) || errno != ENOENT)) goto restore;
+    if (old) unlink(backup);
+    return failed != 0;
+
+restore:
+    if (!old) unlink(dep);
+    else if (rename(backup, dep))
+        fprintf(stderr, "cannot restore %s from %s\n", dep, backup);
+    return 1;
+}
+
 static int assemble(char *source, char *object, int asm_input) {
     char gas[PATH_BYTES];
     snprintf(gas, sizeof gas, "%s/bin/gas", gnu_sdk);
@@ -420,26 +455,16 @@ int main(int argc, char **argv) {
         result = 1;
     }
     if (deps) {
-        if (!result) {
-            if (stat(dep_temp, &st) || !st.st_size || chmod(dep_temp, 0644) ||
-                rename(dep_temp, depfile)) {
-                fputs("gcc: cannot install dependencies\n", stderr);
-                result = 1;
-            } else if (new_output && !stat(out, &st)) {
-                /* Two spellings of a previously nonexistent output. */
-                unlink(depfile);
-                fputs("gcc: dependency file conflicts with output\n", stderr);
-                result = 1;
-            }
-        }
-        if (result) unlink(dep_temp);
-    }
-    if (output == staged) {
-        if (!result && rename(staged, out)) {
-            perror("gcc: cannot install output");
+        if (!result && (stat(dep_temp, &st) || !st.st_size || chmod(dep_temp, 0644) ||
+                        publish_pair(staged, out, new_output, dep_temp, depfile))) {
+            fprintf(stderr, "gcc: cannot install %s and %s\n", out, depfile);
             result = 1;
         }
-        if (result) unlink(staged);
+        if (result) unlink(dep_temp);
+    } else if (output == staged && !result && rename(staged, out)) {
+        perror("gcc: cannot install output");
+        result = 1;
     }
+    if (output == staged && result) unlink(staged);
     return result;
 }

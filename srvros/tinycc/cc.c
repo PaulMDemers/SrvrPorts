@@ -1,4 +1,5 @@
 // File-only driver for the static SrvrOS SDK. All inputs must be trusted.
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,42 @@ static int make_word(FILE *f, const char *word) {
     return ferror(f);
 }
 
-static int write_deps(TCCState *s, const char *output, const struct stat *dest,
+/* Both SDK builders stage this driver as a standalone source. Keep the old
+ * rule until the object rename commits. SrvrOS can report an I/O error
+ * after publishing a rename, in which case the source name is gone. */
+static int publish_pair(const char *object, const char *out, int new_output,
+                        const char *rule, const char *dep) {
+    struct stat st;
+    char backup[512];
+    int old = !stat(dep, &st);
+    if (old) {
+        int n = snprintf(backup, sizeof backup, "%s.XXXXXX", dep);
+        if (n < 0 || n >= (int)sizeof backup) return 1;
+        int fd = mkstemp(backup);
+        if (fd < 0) return 1;
+        if (close(fd) || rename(dep, backup)) {
+            if (stat(dep, &st) && errno == ENOENT) goto restore;
+            unlink(backup);
+            return 1;
+        }
+    } else if (errno != ENOENT) return 1;
+
+    if (rename(rule, dep)) goto restore;
+    /* Two spellings of a new file have no inode to compare until now. */
+    if (new_output && !stat(out, &st)) goto restore;
+    int failed = rename(object, out);
+    if (failed && (!stat(object, &st) || errno != ENOENT)) goto restore;
+    if (old) unlink(backup);
+    return failed != 0;
+
+restore:
+    if (!old) unlink(dep);
+    else if (rename(backup, dep))
+        fprintf(stderr, "cannot restore %s from %s\n", dep, backup);
+    return 1;
+}
+
+static int write_deps(TCCState *s, const char *object, const char *output, const struct stat *dest,
                       int user_only, const char *path, const char *target, int quote) {
     struct stat st;
     const struct stat *old = stat(path, &st) ? NULL : &st;
@@ -84,14 +120,9 @@ static int write_deps(TCCState *s, const char *output, const struct stat *dest,
     }
     fputc('\n', f);
     failed |= ferror(f);
-    if (fclose(f) || failed || chmod(temp, 0644) || rename(temp, path)) {
+    if (fclose(f) || failed || chmod(temp, 0644) ||
+        publish_pair(object, output, !dest, temp, path)) {
         unlink(temp);
-        return 1;
-    }
-    // Two spellings of the same new file (e.g. x.o and ./x.o) have no
-    // inode to compare until the first rename.
-    if (!dest && !old && !stat(output, &st)) {
-        unlink(path);
         return 1;
     }
     return 0;
@@ -243,13 +274,10 @@ static int compile(int argc, char **argv, TCCState *s) {
         unlink(temp);
         return 1;
     }
-    if (deps && write_deps(s, output, dest, deps == 2, depfile, target ? target : output, quote)) {
-        fprintf(stderr, "cc: cannot produce dependency file %s\n", depfile);
-        unlink(temp);
-        return 1;
-    }
-    if (rename(temp, output)) {
-        fprintf(stderr, "cc: cannot produce %s\n", output);
+    if (deps ? write_deps(s, temp, output, dest, deps == 2, depfile, target ? target : output, quote)
+             : rename(temp, output)) {
+        if (deps) fprintf(stderr, "cc: cannot produce %s and %s\n", output, depfile);
+        else fprintf(stderr, "cc: cannot produce %s\n", output);
         unlink(temp);
         return 1;
     }

@@ -42,6 +42,9 @@ def check(root, cwd):
     (tools / 'g++').hardlink_to(tools / 'gcc')
     env = dict(os.environ, SRVROS_GCC_ROOT=str(root), SRVROS_INCLUDE=str(root / 'sdk'),
                SRVROS_CC=str(tools / 'cc'), SRVROS_GNU_SDK=str(root))
+    if sys.platform.startswith("linux"):
+        subprocess.run([sys.executable, HERE.parent / 'tinycc/test_publish.py', HERE / 'driver.c'],
+                       cwd=cwd, env=env, check=True)
     trace = cwd / 'trace'
 
     def run(*argv, status=0, fail=''):

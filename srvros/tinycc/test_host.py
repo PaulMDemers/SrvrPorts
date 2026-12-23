@@ -152,7 +152,11 @@ with tempfile.TemporaryDirectory() as directory:
     result = subprocess.run([cc, '-o', app, source, archive], capture_output=True)
     check(result.returncode == 1 and app.read_bytes() == original, 'truncated index')
     if sys.platform.startswith("linux") and platform.machine() == "x86_64":
-        fixture = Path(__file__).with_name("test_sse.s")
+        here = Path(__file__).resolve().parent
+        src = Path(cc).parent / "tcc-0.9.27"
+        subprocess.run([sys.executable, here / "test_publish.py", "-I", src, here / "cc.c",
+                        src / "libtcc.c", "-lm"], check=True)
+        fixture = here / "test_sse.s"
         encodings = []
         for assembler in (["as", "--64"], [cc, "-c"]):
             subprocess.run([*assembler, "-o", obj, fixture], check=True)
