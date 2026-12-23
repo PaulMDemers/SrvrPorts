@@ -44,8 +44,9 @@ the C sources and combines them with bounded `-r` links. It reports
 `GCC_BUILD_backend`, `GCC_LINKED_cc1` and `GCC_LINKED_cc1plus`.
 
 The volume's `test.sh` runs the generated build and install steps, then
-`smoke.sh` exercises optimized C, a C++ template and a sorted vector of
-integers. Look for `GCC_NATIVE_42`, `CXX_NATIVE_42`, `CXX_VECTOR_42`,
+`smoke.sh` links `probe.c` and `multiply.c` together with TinyCC and exercises
+a C++ template and a sorted vector of integers. Look for `GCC_NATIVE_42`,
+`CXX_NATIVE_42`, `CXX_VECTOR_42`,
 `GCC_PORTS_OK` and `DEVKIT_GCC_OK`. The final step runs `port.sh` with the mounted
 `/build/sdk` sources to rebuild SrvrOS `ar` and `elftools`. It creates
 a static archive, inspects its symbols and size of the linked executable,
@@ -141,9 +142,10 @@ run /fat/bin/sh /devkit/sdk/gcc/check-gnu.sh
 ```
 
 The combined check runs `gnu.sh` in the GCC directory. Look for
-`gnu.o: gnu.c gnu.h`, `GCC_GNU_C_OK`, `multiply`, `gnu.c:4`,
+`gnu.o: gnu.c gnu.h`, `GCC_GNU_C_OK`, `GCC_NATIVE_42`, `multiply`, `gnu.c:4`,
 `GCC_GNU_CXX_OK` and `GCC_GNU_OK`. It compiles and runs C and C++
-applications and looks up the first instruction in the C object.
+applications, repeats the two-source link with GNU Binutils and looks
+up the first instruction in the C object.
 These example commands run from a writable project directory.
 
 ```sh
@@ -258,8 +260,9 @@ substitutes `/devkit/sdk/bin/cc` for the standalone recipe's
 scripts. Use that volume for the full native build.
 
 Run `python3 ports/srvros/gcc/test_host.py` on Linux for fast launcher
-and marker checks. It records subprocess arguments, tests failure propagation
-and cleanup, and exercises the marker transformation on a graph with cycles,
+and marker checks. It reproduces SrvrOS `mkstemp` name reuse, checks
+multi-source links and stale intermediates, verifies error reporting and
+cleanup, and exercises the marker transformation on a graph with cycles,
 shared nodes and repeated collections. Pass the GCC staging directory as
 an optional argument to check that preprocessing selects malloc-backed
 page groups. Guest scripts exercise actual compiler output.

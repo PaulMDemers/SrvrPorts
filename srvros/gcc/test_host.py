@@ -29,6 +29,39 @@ if "-o" in sys.argv:
     Path(sys.argv[sys.argv.index("-o") + 1]).write_text(tool)
 '''
 
+# SrvrOS restarts its mkstemp sequence for each call. Once a base name
+# is unlinked it is eligible again, even while a suffixed file survives.
+TEMP_FILES = r'''
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+pid_t getpid(void) { return 42; }
+int mkstemp(char *path) {
+    char *suffix = path + strlen(path) - 6;
+    for (int i = 0; i < 10000; ++i) {
+        sprintf(suffix, "%06d", i);
+        int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0 || errno != EEXIST) return fd;
+    }
+    return -1;
+}
+int __real_close(int);
+int __real_unlink(const char *);
+int __wrap_close(int fd) {
+    int rc = __real_close(fd);
+    if (getenv("FAIL_CLOSE")) { errno = EIO; return -1; }
+    return rc;
+}
+int __wrap_unlink(const char *path) {
+    int rc = __real_unlink(path);
+    if (!rc) errno = ENOSPC;
+    return rc;
+}
+'''
+
 
 def check(root, cwd):
     tools = root / 'bin'
@@ -38,7 +71,8 @@ def check(root, cwd):
         path.write_text(RECORDER)
         path.chmod(0o755)
     subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-o', tools / 'gcc',
-                    HERE / 'driver.c'], check=True)
+                    HERE / 'driver.c', '-Wl,--wrap=close,--wrap=unlink', '-x', 'c', '-'],
+                   input=TEMP_FILES, text=True, check=True)
     (tools / 'g++').hardlink_to(tools / 'gcc')
     env = dict(os.environ, SRVROS_GCC_ROOT=str(root), SRVROS_INCLUDE=str(root / 'sdk'),
                SRVROS_CC=str(tools / 'cc'), SRVROS_GNU_SDK=str(root))
@@ -72,8 +106,20 @@ def check(root, cwd):
         assert option in first and option in second
     assert link == [str(tools / 'cc'), '-o', 'combined', first[-2], second[-2],
                     'other.o', 'extra.a', '-L.', '-lfoo']
+    assert first[-2] != second[-2]
     assert not list(cwd.glob('combined.*'))
     assert (cwd / 'combined').read_text() == 'cc'
+    # Repeat with an intermediate left behind by another invocation.
+    stale = cwd / first[-2]
+    stale.write_text('preserve')
+    run('gcc', '-o', 'combined', 'one.c', 'two.cpp')
+    assert list(cwd.glob('combined.*')) == [stale] and stale.read_text() == 'preserve'
+    stale.unlink()
+    for options in ([], ['-fuse-ld=bfd']):
+        proc = subprocess.run([tools / 'gcc', *options, '-o', 'broken', 'one.c'], cwd=cwd,
+                              env=dict(env, FAIL_CLOSE='1', LC_ALL='C'), capture_output=True)
+        assert proc.returncode == 1 and b'Input/output error' in proc.stderr, proc
+        assert not list(cwd.glob('broken*'))
     _, calls = run('g++', 'other.o')
     assert calls[0][-1] == str(root / 'support.o')
     _, calls = run('g++', '-nostdinc++', '-nostdlib++', 'two.cpp')
@@ -110,6 +156,7 @@ def check(root, cwd):
                                          'other.o', 'raw.s', '-L.', '-lfoo', 'extra.a')
     assert '-lang-asm' in front and '-E' in front and '-gdwarf-2' not in front
     assert first[4:] == [front[-2], '--gdwarf-2'] and second[4:] == ['raw.s', '--gdwarf-2']
+    assert first[3] != second[3]
     assert link[:7] == [str(tools / 'gld'), '-static', '-z', 'max-page-size=4096',
                         '-T', str(root / 'app.ld'), '-o']
     assert link[8:] == [str(root / 'lib/crt.o'), first[3], 'other.o', second[3],

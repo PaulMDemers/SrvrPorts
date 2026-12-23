@@ -130,25 +130,34 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
     return run(args);
 }
 
-/* Reserve the complete temporary path exclusively. TinyCC selects assembly
- * input by filename, so reserve a suffixed name for intermediates. */
+/* TinyCC selects assembly by suffix. Reserve the exact name with O_EXCL:
+ * SrvrOS mkstemp can reuse an unlinked base while its .s or .o is still
+ * needed for the link. Skip leftovers and concurrent reservations. */
 static int temporary(const char *out, char *path, const char *suffix) {
-    char base[PATH_BYTES - 2];
-    int n = snprintf(base, sizeof base, "%s.XXXXXX", out);
-    if (n < 0 || n >= (int)sizeof base) return 1;
-    int fd = mkstemp(base);
-    if (fd < 0) return 1;
-    close(fd);
-    if (!suffix) {
-        strcpy(path, base);
-        return 0;
+    static unsigned serial;
+    unsigned start = (unsigned)getpid() * (2 * MAX_INPUTS);
+    for (int attempt = 0; attempt < 10000; ++attempt) {
+        int n = suffix ? snprintf(path, PATH_BYTES, "%s.%06u%s", out,
+                                  (start + serial++) % 1000000, suffix)
+                       : snprintf(path, PATH_BYTES, "%s.XXXXXX", out);
+        if (n < 0) return 1;
+        if (n >= PATH_BYTES) {
+            errno = ENAMETOOLONG;
+            return 1;
+        }
+        int fd = suffix ? open(path, O_CREAT | O_EXCL | O_WRONLY, 0644) : mkstemp(path);
+        if (fd < 0) {
+            if (suffix && errno == EEXIST) continue;
+            return 1;
+        }
+        if (!close(fd)) return 0;
+        int saved = errno;
+        unlink(path);
+        errno = saved;
+        return 1;
     }
-    snprintf(path, PATH_BYTES, "%s%s", base, suffix);
-    fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
-    unlink(base);
-    if (fd < 0) return 1;
-    close(fd);
-    return 0;
+    errno = EEXIST;
+    return 1;
 }
 
 /* Both SDK builders stage this driver as a standalone source. Keep the old

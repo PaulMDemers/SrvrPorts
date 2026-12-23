@@ -68,7 +68,7 @@ def check(work, cross):
     def run(*args):
         return subprocess.check_output(args, cwd=work, env=env, text=True, timeout=120)
 
-    for name in ('gnu.c', 'gnu.cpp', 'gnu.h', 'probe.cpp'):
+    for name in ('gnu.c', 'gnu.cpp', 'gnu.h', 'probe.cpp', 'probe.c', 'multiply.c'):
         shutil.copyfile(HERE / name, work / name)
     run('cc', '-O2', '-Wall', '-Wextra', '-Werror', '-o', 'gcc', HERE / 'driver.c')
     (work / 'g++').hardlink_to(work / 'gcc')
@@ -78,9 +78,11 @@ def check(work, cross):
     addr = sdk / 'bin/addr2line'
     assert run(addr, '-fs', '-j', '.text', '-e', 'gnu.o', '0').splitlines() == ['multiply', 'gnu.c:4']
     run(*c, '-o', 'gnu-c', 'gnu.o')
+    run(*c, '-O2', '-DEXTERNAL', '-o', 'gnu-multi', 'probe.c', 'multiply.c')
     run(*cpp, '-O2', '-g', '-o', 'gnu-cxx', 'gnu.cpp' if cross else 'probe.cpp')
-    for executable in ('gnu-c', 'gnu-cxx'):
+    for executable in ('gnu-c', 'gnu-multi', 'gnu-cxx'):
         check_image(work / executable)
+        assert not list(work.glob(executable + '.*'))
         if not cross:
             run('./' + executable)
     (work / 'minimal.c').write_text('int main(void) { return 0; }\n')

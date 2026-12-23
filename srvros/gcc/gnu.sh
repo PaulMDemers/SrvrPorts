@@ -3,6 +3,8 @@ set -e
 /fat/bin/cat gnu.d
 ./gcc -fuse-ld=bfd -o gnu-c gnu.o
 ./gnu-c
+./gcc -fuse-ld=bfd -O2 -DEXTERNAL -o gnu-multi probe.c multiply.c
+./gnu-multi
 /devkit/sdk/bin/addr2line -f -s -j .text -e gnu.o 0
 ./g++ -fuse-ld=bfd -O2 -g -o gnu-cxx gnu.cpp
 ./gnu-cxx
