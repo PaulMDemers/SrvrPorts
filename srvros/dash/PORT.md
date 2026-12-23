@@ -24,3 +24,37 @@ Run `/fat/bin/sh build.sh` in the staged directory after bootstrapping the
 compiler. The developer volume sets the compiler path automatically. Test
 `./dash smoke.sh` to exercise loops, case matching, functions, pipelines,
 command substitution, arithmetic and failure status handling.
+
+## Live package
+
+In a bootstrapped SrvrOS checkout with both bundled source archives run
+
+```sh
+srvrports verify dash
+srvrports install dash
+srvrports check dash
+/out/local/bin/dash /out/ports/srvros/dash/smoke.sh
+```
+
+`verify` checks both the Dash archive and
+`upstream/tinycc/tcc-0.9.27.tar.bz2` against the package catalog before
+`/build/unpack` extracts the x86-64 alloca source and LGPL 2.1 license.
+The build uses the same tracked tables as the developer volume.
+`srvros.patch` applies the native process and signal adaptations,
+sets the fallback interpreter to `/out/local/bin/dash` and changes the
+default search path to `/out/local/bin:/fat/bin:/`. Dash inherits an
+explicit `PATH` from the invoking process. The system shell is unchanged.
+The package installs the license files as `/out/local/licenses/dash`
+and `/out/local/licenses/dash.tcc`.
+
+The first install runs `smoke.sh`, then runs `live-smoke.sh` in the new
+source directory. Dash writes a C file using a quoted here-document,
+compiles it and verifies its output with command substitution. Expect
+`DASH_SMOKE_OK` and `DASH_LIVE_OK`.
+
+From the OS checkout on x86-64 Linux run
+`sh ports/srvros/dash/test-live.sh build/ports/tinycc/host-cc`. Omit
+the compiler argument for the Linux test alone. It uses GNU tar for the
+selected TinyCC inputs, maps the smoke script to Linux utilities, and
+checks pipeline status and exit-on-error behavior. Expect
+`DASH_LIVE_HOST_OK` and, with the SDK, `DASH_LIVE_CROSS_LINK_OK`.

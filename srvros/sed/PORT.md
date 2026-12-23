@@ -72,7 +72,7 @@ From the OS root on Linux run
 ```sh
 python3 ports/srvros/sed/stage.py build/phase-sed/check
 cd build/phase-sed/check
-sed 's|^cc=.*|cc="gcc -std=gnu99"|' build.sh | sh -e
+sh build.sh 'gcc -std=gnu99'
 sh smoke.sh
 ```
 
@@ -87,3 +87,32 @@ The developer-volume QEMU run compiled this sed profile and passed the
 multiline substitution and branch fixture with `SED_AUTOTOOLS_OK` and
 `DEVKIT_SED_OK`. Staging replaces the nonstandard script-open mode
 `rt` with `r` for SrvrOS stdio.
+
+## Live package on a self-hosted USB image
+
+The live package uses the same GNU sed 4.1.5 release, source patch, headers
+and build commands as the developer volume. The bundled release is available
+offline. With the [package driver](../portkit/PORT.md) on PATH, run
+
+```sh
+srvrports verify sed
+srvrports install sed
+srvrports check sed
+/out/local/bin/sed --version
+/out/local/bin/sed -nE 's/^(SED)_$/[\1]/p' /out/ports/srvros/sed/devkit/smoke.in
+```
+
+The build checks multiline substitution, branching and the extended regular
+expression alias before printing `SED_AUTOTOOLS_OK`. The final example prints
+`[SED]`. The installer copies the executable to `/out/local/bin/sed` and the
+GPL license to `/out/local/licenses/sed`. Use the absolute executable path
+to distinguish this version from `/fat/bin/sed`. The separate `gsed` build
+still targets GNU sed 4.10.
+
+On Linux, pass a host-built SrvrOS unpacker to compare the live sources
+with the developer volume and run the command checks. The optional
+`--cc` argument also links an x86-64 guest executable without running it.
+
+```sh
+python3 -B ports/srvros/sed/test_live.py --unpack /path/to/unpack --cc build/ports/tinycc/host-cc
+```
