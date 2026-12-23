@@ -13,7 +13,7 @@ Both paths check 11,355,854 bytes and SHA-256
 The digest matched [FreeBSD's recorded release digest](https://lists.freebsd.org/archives/dev-commits-ports-main/2026-June/196378.html).
 No signature was verified. This pins the base release without later upstream
 patches. Observe the GPLv3+ terms in the staged sources and COPYING. The
-x86-64 alloca routine and COPYING.tcc come from the checked TinyCC 0.9.27
+developer volume's x86-64 alloca routine and COPYING.tcc come from the checked TinyCC 0.9.27
 archive under `upstream/tinycc`, SHA-256
 `de23af78fca90ce32dff2dd45b3432b2334740bb9bb7b05bf60fdbfc396ceb9c`.
 
@@ -75,3 +75,38 @@ export SHELL=/devkit/sdk/bin/bash
 
 The Linux configure test does not establish that each project's external
 commands, compiler options or generated scripts work in SrvrOS.
+
+## Live package build
+
+Use the same verified Bash archive and select the paths in `live.files`
+after stripping the top-level directory. From the freshly extracted root
+on a matched live image run
+
+```sh
+/fat/bin/sh /out/ports/srvros/bash/live.sh /out/ports/srvros/bash
+```
+
+`live-generators.sh` patches the build and pathname templates and compiles
+both upstream C generators. `live-builtins.c` calls the builtin generator
+with the full ordered list of definitions because it exceeds the shell's
+line length. `live-version.h` contains the five constants from this
+release's mkversion output. The script applies `srvros.patch` to the same
+sources used on the developer volume. It uses the live compiler through
+PATH and leaves `bash` and `COPYING` for the package installer. Expect
+`BASH_SMOKE_OK`. To select the installed shell explicitly, use
+`export CONFIG_SHELL=/out/local/bin/bash` and invoke
+`/out/local/bin/bash ./configure`.
+
+`live-alloca.S` is a port-specific implementation for the x86-64 System V
+ABI under GPL-3.0-or-later. It moves the return address below the rounded
+stack allocation and preserves 16-byte stack alignment. The live recipe
+runs `test_alloca.c` before building Bash. This checks two distinct
+allocations, alignment and retained data. The helper assumes requests
+fit the available stack.
+
+Run `python3 ports/srvros/bash/stage.py --refresh-live` to regenerate
+`live.files` and `live.sh` after changes to the source list. The hosted
+test compares generated files with the developer-volume sources and
+prints `BASH_LIVE_GENERATORS_OK`. With the SDK cross-compiler it also
+links both generator programs and checks the stack helper using TinyCC
+objects with Linux startup code.

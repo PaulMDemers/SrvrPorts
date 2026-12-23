@@ -34,28 +34,34 @@ def release():
     return data
 
 
-def recipe():
-    cc = "/build/sdk/bootstrap/workcc"
+def recipe(live=False):
+    cc = "cc" if live else "/build/sdk/bootstrap/workcc"
+    flags = FLAGS.replace("-Izlib", "-I../zlib") if live else FLAGS
     lines = ["set -e", "cc=" + cc]
+    if live:
+        lines.extend(['patch -p1 -i "$1/srvros.patch"', 'cp "$1/config.h" config.h'])
     objects = []
     # Three long libarchive source paths fit one guest command.
     for i in range(0, len(UNITS), 3):
         obj = f"t{i}.o"
-        lines.append(f"$cc {FLAGS} -r -o {obj} " + " ".join(UNITS[i:i+3]))
+        lines.append(f"$cc {flags} -r -o {obj} " + " ".join(UNITS[i:i+3]))
         objects.append(obj)
-    lines.append("$cc -Izlib -r -o z.o " + " ".join(ZFILES))
+    if not live:
+        lines.append("$cc -Izlib -r -o z.o " + " ".join(ZFILES))
     groups = []
     for i in range(0, len(objects), 10):
         group = f"group{i}.o"
         lines.append(f"$cc -r -o {group} " + " ".join(objects[i:i+10]))
         groups.append(group)
-    lines.append("$cc -o bsdtar " + " ".join(groups) + " z.o")
+    lines.append("$cc -o bsdtar " + " ".join(groups) + (" ../zlib/libz.a" if live else " z.o"))
+    if live:
+        lines.append('sh "$1/smoke.sh"')
     if any(len(s.replace("$cc", cc)) > 255 or len(s.split()) > 16 for s in lines):
         raise ValueError("bsdtar command exceeds guest limits")
     return "\n".join(lines) + "\n"
 
 
-def stage(dest):
+def extract(dest):
     required = set(UNITS) | {"COPYING"}
     with tarfile.open(fileobj=BytesIO(release()), mode="r:xz") as tar:
         for entry in tar:
@@ -73,6 +79,17 @@ def stage(dest):
             required.discard(str(path))
     if required:
         raise ValueError(f"missing libarchive sources: {sorted(required)}")
+
+
+def live_files(dest):
+    names = sorted(str(p.relative_to(dest)) for p in dest.rglob("*")
+                   if p.is_file() and (p.name == "COPYING" or p.parent.name in
+                                       ("tar", "libarchive", "libarchive_fe")))
+    return "\n".join(names) + "\n"
+
+
+def stage(dest):
+    extract(dest)
     subprocess.run(["patch", "--fuzz=0", "-s", "-p1", "-i", HERE / "srvros.patch"],
                    cwd=dest, check=True)
     (dest / "zlib").mkdir(exist_ok=True)
@@ -84,4 +101,12 @@ def stage(dest):
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]))
+    if sys.argv[1:] == ["--refresh-live"]:
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory)
+            extract(dest)
+            (HERE / "live.files").write_text(live_files(dest))
+            (HERE / "live.sh").write_text(recipe(live=True))
+    else:
+        stage(Path(sys.argv[1]))

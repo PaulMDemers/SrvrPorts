@@ -18,6 +18,17 @@ units with TinyCC, then assembles and indexes the archive with native ar.
 Use MPC's own types. This build omits conversions to and from C99 complex
 types and inherits the single-thread restriction of the MPFR build.
 
+## Live system
+
+With the matching [portkit](../portkit/PORT.md) and cached GMP, MPFR and
+MPC releases, run `srvrports install mpc` and `srvrports check mpc`.
+The driver builds GMP and MPFR in sibling directories first. The MPC
+recipe uses their headers and archives directly and runs the complex
+arithmetic probe before installation. Expect `MPC_SMOKE_OK` and
+`MPC_LIVE_OK`. The installed products include `/out/local/include/mpc.h`,
+`/out/local/lib/libmpc.a` and the license. The [GMP host checks](../gmp/PORT.md#host-checks)
+cover all three live recipes.
+
 ## Host checks
 
 Use x86-64 Linux and keep the output directories from the GMP and MPFR

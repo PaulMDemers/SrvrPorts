@@ -79,6 +79,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         stage.stage(work)
+        assert (stage.HERE / "live.files").read_text() == stage.live_files(work)
+        assert (stage.HERE / "live.sh").read_text() == stage.recipe(live=True)
         names = [str(p).casefold() for p in work.rglob("*")]
         assert len(names) == len(set(names))
         build(work, None)

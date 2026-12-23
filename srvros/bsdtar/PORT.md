@@ -63,3 +63,22 @@ Expect `bsdtar 3.8.12` and `BSDTAR_SMOKE_OK`. The script creates and
 extracts plain and compressed archives and compares the recovered files.
 After a clean remount, return to the same directory and check
 `./bsdtar -tf demo.tar.gz` for `demo/src/example.h`.
+
+## Live source build
+
+The live package builder selects the checked release files listed in
+`live.files`, with the archive's top-level directory stripped. It builds
+[zlib](../zlib/PORT.md) in the sibling `../zlib` directory first. In the
+fresh libarchive release root run
+
+```sh
+/fat/bin/sh /out/ports/srvros/bsdtar/live.sh /out/ports/srvros/bsdtar
+```
+
+This applies the same patch as the developer volume, compiles with the
+live `cc`, links `../zlib/libz.a` and runs the same archive checks. Expect
+`BSDTAR_SMOKE_OK`. The package outputs are `bsdtar` and `COPYING`.
+After changing source selection or compiler commands, regenerate both
+live files from the OS checkout with
+`python3 ports/srvros/bsdtar/stage.py --refresh-live`. The host test checks
+the manifest and live commands against the staged build.

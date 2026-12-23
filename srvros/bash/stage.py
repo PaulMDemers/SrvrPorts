@@ -51,7 +51,20 @@ def archive():
     return data
 
 
-def stage(dest):
+def live_inputs(src):
+    # The release omits generated builtin C and syntax.c. It includes the
+    # .def inputs, both generators and a ready-to-compile parser.
+    files = {"COPYING", "mksyntax.c", "builtins/mkbuiltins.c", "buildconf.h.in",
+             "pathnames.h.in", "lib/glob/glob_loop.c", "lib/glob/gm_loop.c",
+             "lib/glob/sm_loop.c"}
+    files.update("builtins/" + name + ".def" for name in BUILTINS.split())
+    files.update(name for name in sources() if (src/name).is_file())
+    for folder in (".", "include", "builtins", "lib/sh", "lib/glob", "lib/tilde"):
+        files.update(str(f.relative_to(src)) for f in (src/folder).glob("*.h"))
+    return sorted(files)
+
+
+def stage(dest, live=None):
     dest = dest.resolve()
     data = archive()
     with tempfile.TemporaryDirectory() as work:
@@ -61,6 +74,11 @@ def stage(dest):
         with tarfile.open(source) as tar:
             tar.extractall(temp, filter="data")
         src = temp / PACKAGE
+        manifest = live_inputs(src)
+        if live is not None:
+            for name in manifest:
+                (live/name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src/name, live/name)
 
         def run(*args, cwd=src):
             subprocess.run(args, cwd=cwd, check=True)
@@ -99,7 +117,16 @@ def stage(dest):
     for name in ("config.h", "smoke.sh", "srvros.c"):
         shutil.copyfile(HERE/name, dest/name)
     subprocess.run(["patch", "-s", "-p1", "-i", HERE/"srvros.patch"], cwd=dest, check=True)
-    lines = ["set -e", "cc=/build/sdk/bootstrap/workcc"]
+    (dest/"build.sh").write_text(recipe())
+    return manifest
+
+
+def recipe(live=False):
+    lines = ["set -e"]
+    if live:
+        lines += ['sh "$1/live-generators.sh" "$1"', "cc=cc"]
+    else:
+        lines.append("cc=/build/sdk/bootstrap/workcc")
     objects = []
     files = sources() + ["srvros.c"]
     for i in range(0, len(files), 6):
@@ -113,8 +140,18 @@ def stage(dest):
         groups.append(group)
         lines.append(f"$cc -r -o {group} " + " ".join(objects[i:i+12]))
     lines.append("$cc -o bash alloca.S " + " ".join(groups))
-    (dest/"build.sh").write_text("\n".join(lines)+"\n")
+    if live:
+        lines.append('./bash "$1/smoke.sh"')
+    if any(len(line) >= 255 or len(line.split()) > 17 for line in lines):
+        raise ValueError("Bash build command exceeds guest shell limits")
+    return "\n".join(lines)+"\n"
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]))
+    if sys.argv[1:] == ["--refresh-live"]:
+        with tempfile.TemporaryDirectory() as work:
+            files = stage(Path(work))
+        (HERE/"live.files").write_text("\n".join(files) + "\n")
+        (HERE/"live.sh").write_text(recipe(live=True))
+    else:
+        stage(Path(sys.argv[1]))

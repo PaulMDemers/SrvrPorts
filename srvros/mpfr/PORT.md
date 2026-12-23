@@ -20,6 +20,18 @@ extended long double and heap temporaries. This configuration uses
 process-wide rounding state and caches. Use one thread. Shared libraries,
 decimal floating-point extensions and binary128 are outside this profile.
 
+## Live system
+
+With the matching [portkit](../portkit/PORT.md) and cached GMP and MPFR
+releases, run `srvrports install mpfr` and `srvrports check mpfr`.
+The live recipe uses the sibling GMP build for its header, static archive
+and recipe generator. It copies `mparam_h.in` and patches the upstream
+`get_patches.sh` template to emit exactly the C source for this release's
+empty patch list. Both public headers, `libmpfr.a` and the licenses install
+under `/out/local`. Expect `MPFR_SMOKE_OK` and `MPFR_LIVE_OK` during the
+build. The [GMP host checks](../gmp/PORT.md#host-checks) cover the live
+recipes together.
+
 ## Host checks
 
 Use the Linux host setup and retained `--work build/ports/gmp/check` from

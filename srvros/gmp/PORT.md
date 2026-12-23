@@ -1,8 +1,8 @@
 # GNU GMP 6.3.0 for SrvrOS
 
 This optional static C library supplies `gmp.h` and `libgmp.a` for native
-programs, including the [MPFR port](../mpfr/PORT.md). It requires the
-developer-volume compiler and the native archive tool.
+programs, including the [MPFR port](../mpfr/PORT.md). Build it with the
+live system compiler and archiver or on a separate developer volume.
 
 ## Source and adaptation
 
@@ -25,6 +25,30 @@ runs them for nine outputs and compiles 516 library translation units.
 It builds the archive in small batches and indexes it once. C++ bindings,
 shared libraries and architecture-specific tuning are outside this port.
 
+## Live system
+
+With the matching [portkit](../portkit/PORT.md) installed and the
+verified release in `/out/distfiles`, run
+
+```sh
+srvrports install gmp
+srvrports check gmp
+```
+
+Expect `GMP_SMOKE_OK` and `GMP_LIVE_OK` on the first build. The recipe
+uses the portkit's `/fat/bin` tools. It patches a copy of `gmp-h.in` and
+the two formatted-output helpers, then builds the same table generators
+as the developer volume. The public header and archive install under
+`/out/local` with the release licenses and an installation receipt.
+
+Each of the GMP, MPFR and MPC recipes has an ordered `live.files` list
+for selective extraction. Keep library sources in upstream build order
+before the first COPYING entry. Use the original generator inputs in
+place of generated C sources. Headers, included C fragments and remaining
+build inputs follow the licenses. The GMP build compiles `live.c` once.
+This helper expands the generic GMP templates and emits short compilation
+and archive commands for all three recipes. It stays in the build tree.
+
 ## Host checks
 
 Use x86-64 Linux, Python 3.11+, GCC, GNU binutils and the host driver and
@@ -44,6 +68,17 @@ links run the TinyCC-built generators and arithmetic probe with host libc.
 The test requires byte-identical generated tables from GCC and TinyCC.
 These focused checks cover large integers, rationals and floating-point
 arithmetic. They do not run the complete GMP test suite.
+
+To check all three live recipes offline, cache the three releases and
+build the matching SrvrOS host `unpack` tool. From the OS root run
+
+```sh
+python3 -B ports/srvros/gmp/test_live.py --unpack build/foundation/unpack/unpack --build
+```
+
+Omit `--build` for a faster check of extraction, patches, generator
+commands, translation units and archive order against each SDK stage.
+Pass `--archives DIR` for a cache with `gmp/`, `mpfr/` and `mpc/` subdirectories.
 
 ## Guest check
 
