@@ -1,0 +1,1 @@
+#define MESSAGE "MESON_SMOKE_OK"

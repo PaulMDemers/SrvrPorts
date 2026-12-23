@@ -1,1 +1,2 @@
-const char *message(void) { return "MESON_SMOKE_OK"; }
+#include "message.h"
+const char *message(void) { return MESSAGE; }

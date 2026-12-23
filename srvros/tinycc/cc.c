@@ -16,14 +16,18 @@
 #define RUNTIME SDK "/runtime.o"
 #endif
 
+static int same_file(const char *output, const struct stat *dest, const char *name) {
+    struct stat src;
+    return !strcmp(output, name) ||
+           (dest && dest->st_ino && !stat(name, &src) &&
+            dest->st_dev == src.st_dev && dest->st_ino == src.st_ino);
+}
+
 // Keep library searches inside the explicit paths and the matched SDK.
 // libtcc's configured fallback paths can refer to the host when cross-testing.
 static int add_input(TCCState *s, const char *name, const char *output,
                      const struct stat *dest) {
-    struct stat src;
-    if (!strcmp(output, name) ||
-        (dest && dest->st_ino && !stat(name, &src) &&
-         dest->st_dev == src.st_dev && dest->st_ino == src.st_ino)) {
+    if (same_file(output, dest, name)) {
         fputs("cc: output would overwrite an input file\n", stderr);
         return 1;
     }
@@ -32,8 +36,71 @@ static int add_input(TCCState *s, const char *name, const char *output,
     return 0;
 }
 
+// Quote make prerequisites and -MQ targets. -MT takes literal make syntax.
+static int make_word(FILE *f, const char *word) {
+    for (; *word; ++word) {
+        if (strchr("\r\n:\\", *word)) return 1;
+        if (strchr(" \t#", *word)) fputc('\\', f);
+        if (*word == '$') fputc('$', f);
+        fputc(*word, f);
+    }
+    return ferror(f);
+}
+
+static int write_deps(TCCState *s, const char *output, const struct stat *dest,
+                      int user_only, const char *path, const char *target, int quote) {
+    struct stat st;
+    const struct stat *old = stat(path, &st) ? NULL : &st;
+    if (same_file(output, dest, path) || (dest && !S_ISREG(dest->st_mode)) ||
+        (old && !S_ISREG(old->st_mode))) return 1;
+    char temp[512];
+    if (snprintf(temp, sizeof temp, "%s.XXXXXX", path) >= (int)sizeof temp) return 1;
+    int fd = mkstemp(temp);
+    if (fd < 0) return 1;
+    FILE *f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        unlink(temp);
+        return 1;
+    }
+    int failed = quote ? make_word(f, target) : fputs(target, f) < 0;
+    fputc(':', f);
+    for (int i = 0; !failed; ++i) {
+        const char *name = tcc_get_dependency(s, i);
+        if (!name) break;
+        if (same_file(path, old, name) || same_file(output, dest, name)) {
+            failed = 1;
+            break;
+        }
+        // The matched SDK has exactly one system include directory.
+        if (i && user_only && !strncmp(name, SDK "/include/", sizeof(SDK "/include/") - 1))
+            continue;
+        int j;
+        for (j = 0; j < i; ++j)
+            if (!strcmp(name, tcc_get_dependency(s, j))) break;
+        if (j != i) continue;
+        fputc(' ', f);
+        failed = make_word(f, name);
+    }
+    fputc('\n', f);
+    failed |= ferror(f);
+    if (fclose(f) || failed || chmod(temp, 0644) || rename(temp, path)) {
+        unlink(temp);
+        return 1;
+    }
+    // Two spellings of the same new file (e.g. x.o and ./x.o) have no
+    // inode to compare until the first rename.
+    if (!dest && !old && !stat(output, &st)) {
+        unlink(path);
+        return 1;
+    }
+    return 0;
+}
+
 static int compile(int argc, char **argv, TCCState *s) {
     const char *output = NULL;
+    const char *depfile = NULL, *target = NULL;
+    int deps = 0, quote = 1, shared = 0, force_static = 0;
     const char *dirs[32];
     int ndirs = 0;
     int object = 0, count = 0, partial = 0, nostdlib = 0;
@@ -43,12 +110,7 @@ static int compile(int argc, char **argv, TCCState *s) {
     object = assembler;
     nostdlib = linker;
     tcc_set_lib_path(s, SDK);
-    tcc_set_options(s, "-static -nostdlib");
-#ifdef SRVROS_DEVKIT
-    // Larger language runtimes need room for both static data and brk.
-    // The SrvrOS ELF loader places the stack above an image at 16 MiB.
-    tcc_set_options(s, "-Wl,-Ttext=1000000");
-#endif
+    tcc_set_options(s, "-nostdlib");
     tcc_define_symbol(s, "__srvros__", "1");
     for (int i = 1; i < argc; ++i) {
         char *arg = argv[i];
@@ -57,9 +119,25 @@ static int compile(int argc, char **argv, TCCState *s) {
         } else if (linker && !strcmp(arg, "-m") && i+1 < argc && !strcmp(argv[i+1], "elf_x86_64")) {
             ++i;
         } else if (!strcmp(arg, "-static")) {
-            continue;
+            force_static = 1;
+        } else if (!strcmp(arg, "-shared")) {
+            shared = 1;
         } else if (!strcmp(arg, "-c")) {
             object = 1;
+        } else if (!strcmp(arg, "-MD") || !strcmp(arg, "-MMD")) {
+            deps = arg[2] == 'M' ? 2 : 1;
+        } else if (!strncmp(arg, "-MF", 3) || !strncmp(arg, "-MT", 3) ||
+                   !strncmp(arg, "-MQ", 3)) {
+            const char *value = arg[3] ? arg + 3 : (++i < argc ? argv[i] : NULL);
+            if (!value || !*value || strpbrk(value, "\r\n")) return 2;
+            if (arg[2] == 'F') {
+                if (depfile || !strcmp(value, "-")) return 2;
+                depfile = value;
+            } else {
+                if (target) return 2;
+                target = value;
+                quote = arg[2] == 'Q';
+            }
         } else if (!strcmp(arg, "-r")) {
             partial = 1;
         } else if (!strcmp(arg, "-mno-sse")) {
@@ -88,12 +166,36 @@ static int compile(int argc, char **argv, TCCState *s) {
         }
     }
     if (!count || !output || !*output || (object && (count != 1 || partial))) return 2;
+    if ((deps && !object) || (!deps && (depfile || target))) return 2;
+    char depname[512];
+    if (deps && !depfile) {
+        const char *base = strrchr(output, '/');
+        base = base ? base + 1 : output;
+        const char *ext = strrchr(base, '.');
+        size_t len = ext && ext != base ? (size_t)(ext - output) : strlen(output);
+        if (len + 3 > sizeof depname) return 2;
+        memcpy(depname, output, len);
+        strcpy(depname + len, ".d");
+        depfile = depname;
+    }
     if (assembler) {
         const char *ext = strrchr(argv[1], '.');
         if (!ext || (strcmp(ext, ".s") && strcmp(ext, ".S"))) return 2;
     }
     object |= partial;
-    if (tcc_set_output_type(s, object ? TCC_OUTPUT_OBJ : TCC_OUTPUT_EXE)) return 1;
+    if (shared) {
+        if (force_static || object) return 2;
+        nostdlib = 1;
+    } else {
+        tcc_set_options(s, "-static");
+#ifdef SRVROS_DEVKIT
+        // Larger language runtimes need room for both static data and brk.
+        // The SrvrOS ELF loader places the stack above an image at 16 MiB.
+        tcc_set_options(s, "-Wl,-Ttext=1000000");
+#endif
+    }
+    if (tcc_set_output_type(s, object ? TCC_OUTPUT_OBJ :
+                            shared ? TCC_OUTPUT_DLL : TCC_OUTPUT_EXE)) return 1;
     struct stat st, st_input;
     const struct stat *dest = stat(output, &st) ? NULL : &st;
     dirs[ndirs++] = SDK "/lib";
@@ -136,8 +238,17 @@ static int compile(int argc, char **argv, TCCState *s) {
         perror(output);
         return 1;
     }
-    if (close(fd) || tcc_output_file(s, temp) || chmod(temp, object ? 0644 : 0755) ||
-        rename(temp, output)) {
+    if (close(fd) || tcc_output_file(s, temp) || chmod(temp, object || shared ? 0644 : 0755)) {
+        fprintf(stderr, "cc: cannot produce %s\n", output);
+        unlink(temp);
+        return 1;
+    }
+    if (deps && write_deps(s, output, dest, deps == 2, depfile, target ? target : output, quote)) {
+        fprintf(stderr, "cc: cannot produce dependency file %s\n", depfile);
+        unlink(temp);
+        return 1;
+    }
+    if (rename(temp, output)) {
         fprintf(stderr, "cc: cannot produce %s\n", output);
         unlink(temp);
         return 1;
@@ -154,6 +265,6 @@ int main(int argc, char **argv) {
     if (!s) return 1;
     int status = compile(argc, argv, s);
     tcc_delete(s);
-    if (status == 2) fputs("usage: cc [-c|-r] [-nostdlib] [-mno-sse] [-Idir] [-Ldir] [-Dname[=value]] -o output input.c [more.c file.S file.o file.a -lname ...]\n", stderr);
+    if (status == 2) fputs("usage: cc [-c [-MD|-MMD [-MF file] [-MT target|-MQ target]]|-r|-shared] [-nostdlib] [-mno-sse] [-Idir] [-Ldir] [-Dname[=value]] -o output input.c [more.c file.S file.o file.a -lname ...]\n", stderr);
     return status;
 }

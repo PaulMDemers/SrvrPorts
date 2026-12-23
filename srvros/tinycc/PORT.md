@@ -30,6 +30,35 @@ Every executable carries this code, including unused portions. Rebuild the disk
 when changing the OS ABI. C++, shared libraries, arbitrary host objects,
 and full C standard conformance are outside this profile.
 
+## Self-contained modules
+
+`cc -shared -o add.so add.c` emits an x86-64 ET_DYN library with no
+startup object, interpreter or implicit SDK libraries. The static
+executable driver remains the default. The module profile targets
+standalone functions without external calls or TLS. Inspect the result
+with `readelf -l -d -r` and use only modules compatible with the installed
+runtime. The driver rejects combinations with `-c`, `-r` or `-static`.
+The patch handles modules with an empty GOT relocation table and sets
+the ELF entry and dynamic symbol header for library use.
+
+## Header dependencies
+
+Use `cc -c -MMD -MF hello.o.d -MQ hello.o -o hello.o hello.c` to emit a
+make rule for a single object. Without `-MF`, the output suffix changes to
+`.d`. Without a target option, the driver quotes the object name for make.
+`-MQ` quotes a different target and `-MT` accepts a literal make target.
+Use a single file and target per invocation. Output to stdout and dependency
+options on a link command are unsupported.
+
+The port exposes TinyCC's list of opened files through `tcc_get_dependency`.
+It includes active, nested and macro-selected headers. `-MD` records all
+of them. `-MMD` omits header paths beginning with the matched SDK's
+`include/` directory. Names containing spaces, tabs, dollar signs and
+hash signs are escaped. Avoid colons, backslashes and line breaks in paths.
+The driver writes the dependency file through a temporary file before
+publishing the object. A compile or dependency write failure preserves
+the old object.
+
 ## Live system and developer volume
 
 The self-hosting system and its separate developer volume use archive
@@ -83,7 +112,8 @@ tools/host-env.sh make smoke-native-bootstrap
 ```
 
 The host check uses the same driver and headers for a cross-link and checks
-ELF layout and rejected inputs. The Q35 test uses a disposable exFAT copy,
+ELF layout, dependency generation, file aliases and rejected inputs.
+The Q35 test uses a disposable exFAT copy,
 checks errno and compile/link failures, builds the Hello example with guest
 make, validates the bundle, reads a resource, checks filesystem consistency
 and inspects the desktop frame. See `build/review/native-cc` for guest logs.

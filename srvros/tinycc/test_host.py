@@ -26,6 +26,64 @@ def check_elf(path):
     check(tls[0] == 7 and tls[5] == 0 and 0 < tls[6] <= 4096, 'bad TLS')
 
 
+def check_module(cc, tmp):
+    source = tmp / 'add.c'
+    source.write_text('int srvr_add(int a, int b) { return a+b; }')
+    module = tmp / 'add.so'
+    args = [cc, '-shared', '-o', module, source]
+    subprocess.run(args, check=True)
+    data = module.read_bytes()
+    _, kind, machine, _, pc, phoff, _, _, _, stride, count = struct.unpack_from('<16sHHIQQQIHHH', data)
+    check((kind, machine, pc, stride, count) == (3, 62, 0, 56, 3), 'expected x86-64 ET_DYN')
+    text, rw, dyn = [struct.unpack_from('<IIQQQQQQ', data, phoff + i*stride) for i in range(count)]
+    check(text[:2] == (1, 5) and rw[:2] == (1, 6) and dyn[0] == 2, 'module permissions')
+    check((text[3]+text[6]+4095)//4096 <= rw[3]//4096, 'module load overlap')
+    check(b'srvr_add\0' in data and b'libc.so' not in data, 'expected standalone module')
+    for flag in ('-c', '-static', '-r', '-MD'):
+        check(subprocess.run([*args, flag], capture_output=True).returncode == 2,
+              'accepted incompatible module option ' + flag)
+        check(module.read_bytes() == data, 'bad arguments changed module')
+
+
+def check_dependencies(cc, tmp):
+    include = tmp / 'include'
+    include.mkdir(parents=True)
+    header = include / 'chosen.h'
+    leaf = include / 'nested.h'
+    leaf.write_text('#define VALUE 42\n')
+    header.write_text('#include "nested.h"\n#include "nested.h"\n')
+    source = tmp / 'choose.c'
+    source.write_text('#include <stddef.h>\n#define WHICH <chosen.h>\n'
+                      '#ifdef USE_HEADER\n#include WHICH\n#else\n#include "missing.h"\n#endif\n'
+                      'int value = VALUE;\n')
+    obj = tmp / 'choose.c.o'
+    deps = obj.with_suffix('.d')
+    args = [cc, '-I', include, '-DUSE_HEADER', '-c', source, '-o', obj]
+    subprocess.run([*args, '-MMD'], check=True)
+    check(deps.read_text() == f'{obj}: {source} {header} {leaf}\n', 'preprocessor dependencies')
+    other = tmp / 'result.d'
+    subprocess.run([*args, '-MD', '-MF', other, '-MT', 'build/x.o'], check=True)
+    rule = other.read_text()
+    check(rule.startswith(f'build/x.o: {source} ') and '/include/stddef.h' in rule
+          and rule.endswith(f' {header} {leaf}\n'), 'SDK dependencies')
+    special = tmp / 'a b#$.c'
+    special.write_text('int example;\n')
+    subprocess.run([cc, '-c', '-MMD', '-MF' + str(other), '-MQa b#$.o', '-o', obj, special],
+                   check=True)
+    check(other.read_text() == f'a\\ b\\#$$.o: {tmp}/a\\ b\\#$$.c\n', 'make quoting')
+    alias = tmp / 'alias.d'
+    alias.hardlink_to(leaf)
+    before = {f: f.read_bytes() for f in tmp.rglob('*') if f.is_file()}
+    for flags in (['-MF', other], ['-MD', '-MF'], ['-MD', '-MF', tmp / 'no-dir/x.d'],
+                  ['-MD', '-MF', obj], ['-MMD', '-MF', source], ['-MMD', '-MF', alias]):
+        check(subprocess.run([*args, *flags], capture_output=True).returncode != 0,
+              f'accepted invalid dependencies {flags}')
+    check(subprocess.run([cc, '-c', '-MMD', '-MF', other, '-o', obj, source],
+                         capture_output=True).returncode == 1, 'expected compile failure')
+    check(before == {f: f.read_bytes() for f in tmp.rglob('*') if f.is_file()},
+          'failed dependency generation changed files')
+
+
 with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
     cc = sys.argv[1]
@@ -47,6 +105,8 @@ with tempfile.TemporaryDirectory() as directory:
         result = subprocess.run([cc, '-o', app, bad], capture_output=True)
         check(result.returncode == 1 and app.read_bytes() == original, 'failure handling')
     check(set(tmp.iterdir()) == {obj, app, bad}, 'temporary output left behind')
+    check_dependencies(cc, tmp / 'deps')
+    check_module(cc, tmp)
     # Exercise the assembly-to-C language switch and explicit runtime link.
     asm = tmp / 'answer.S'
     asm.write_text('.text\n.global answer\nanswer:\n mov $42,%eax\n ret\n')

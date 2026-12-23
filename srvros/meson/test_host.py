@@ -26,7 +26,7 @@ if [ "$1" = --version ]; then
 fi
 for arg in "$@"; do
     case "$arg" in
-        -o|-c|-I*|-D*|-L*|-l*) ;;
+        -o|-c|-I*|-D*|-L*|-l*|-MMD|-MQ|-MF) ;;
         -*) echo "Unsupported cc flag $arg" >&2; exit 2 ;;
     esac
 done
@@ -38,8 +38,17 @@ exec cc "$@"
     assert run("./out/hello", capture=True) == "MESON_SMOKE_OK\n"
     main = root / "out/hello@exe/main.c.o"
     stamp = main.stat().st_mtime_ns
+    obj = root / "out/hello@exe/message.c.o"
+    original = obj.stat().st_mtime_ns
+    run(samu, "-C", "out")
+    assert (main.stat().st_mtime_ns, obj.stat().st_mtime_ns) == (stamp, original)
+    header = root / "demo/message.h"
+    header.write_text(header.read_text().replace("SMOKE", "HEADER"))
+    run(samu, "-C", "out")
+    assert main.stat().st_mtime_ns == stamp
+    assert run("./out/hello", capture=True) == "MESON_HEADER_OK\n"
     message = root / "demo/message.c"
-    message.write_text(message.read_text().replace("SMOKE", "REBUILD"))
+    message.write_text(message.read_text().replace("MESSAGE", '"MESON_REBUILD_OK"'))
     run(samu, "-C", "out")
     assert main.stat().st_mtime_ns == stamp
     assert run("./out/hello", capture=True) == "MESON_REBUILD_OK\n"
