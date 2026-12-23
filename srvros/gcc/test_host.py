@@ -22,6 +22,9 @@ with open("trace", "a") as f:
     print(json.dumps(sys.argv), file=f)
 if os.getenv("FAIL") == tool:
     sys.exit(23)
+for option in ("-MD", "-MMD"):
+    if option in sys.argv:
+        Path(sys.argv[sys.argv.index(option) + 1]).write_text(option)
 if "-o" in sys.argv:
     Path(sys.argv[sys.argv.index("-o") + 1]).write_text(tool)
 '''
@@ -30,7 +33,7 @@ if "-o" in sys.argv:
 def check(root, cwd):
     tools = root / 'bin'
     tools.mkdir()
-    for tool in ['cc1', 'cc1plus', 'bin/cc']:
+    for tool in ['cc1', 'cc1plus', 'bin/cc', 'bin/gas', 'bin/gld']:
         path = root / tool
         path.write_text(RECORDER)
         path.chmod(0o755)
@@ -38,7 +41,7 @@ def check(root, cwd):
                     HERE / 'driver.c'], check=True)
     (tools / 'g++').hardlink_to(tools / 'gcc')
     env = dict(os.environ, SRVROS_GCC_ROOT=str(root), SRVROS_INCLUDE=str(root / 'sdk'),
-               SRVROS_CC=str(tools / 'cc'))
+               SRVROS_CC=str(tools / 'cc'), SRVROS_GNU_SDK=str(root))
     trace = cwd / 'trace'
 
     def run(*argv, status=0, fail=''):
@@ -85,6 +88,49 @@ def check(root, cwd):
     for tool in ['cc1', 'cc1plus', 'cc']:
         run('gcc', '-o', 'broken', 'one.c', 'two.cpp', status=23, fail=tool)
         assert not list(cwd.glob('broken*'))
+
+    bfd = '-fuse-ld=bfd'
+    _, (front, assemble) = run('gcc', '-c', '-MMD', '-Iproject', 'one.c')
+    assert front[front.index('-MQ') + 1] == 'one.o'
+    assert front.index('-Iproject') < front.index('-isystem')
+    assert assemble[0] == str(tools / 'cc')
+    assert (cwd / 'one.d').read_text() == '-MMD'
+    _, (front, assemble) = run('g++', bfd, '-g', '-c', '-MD', '-MP', '-MFtwo.dep',
+                               '-MT', 'target', 'two.cpp')
+    assert front[front.index('-MT') + 1] == 'target'
+    assert '-gdwarf-2' in front and '-MP' in front and str(root / 'cxx') in front
+    assert assemble[:3] == [str(tools / 'gas'), '--64', '-o']
+    assert assemble[4] == front[-2]
+    assert (cwd / 'two.dep').read_text() == '-MD'
+    assert (cwd / 'two.o').read_text() == 'gas'
+    _, (front, first, second, link) = run('g++', bfd, '-g', '-static', 'one.S',
+                                         'other.o', 'raw.s', '-L.', '-lfoo', 'extra.a')
+    assert '-lang-asm' in front and '-E' in front and '-gdwarf-2' not in front
+    assert first[4:] == [front[-2], '--gdwarf-2'] and second[4:] == ['raw.s', '--gdwarf-2']
+    assert link[:7] == [str(tools / 'gld'), '-static', '-z', 'max-page-size=4096',
+                        '-T', str(root / 'app.ld'), '-o']
+    assert link[8:] == [str(root / 'lib/crt.o'), first[3], 'other.o', second[3],
+                        '-L.', '-lfoo', 'extra.a', str(root / 'support.o'),
+                        '-L' + str(root / 'lib'), '--start-group',
+                        str(root / 'lib/libsrvrui.a'), str(root / 'lib/libc.a'), '--end-group']
+    assert (cwd / 'a.out').read_text() == 'gld' and not list(cwd.glob('a.out.*'))
+    _, (link,) = run('g++', bfd, '-nostdlib', 'other.o')
+    assert link[8:] == ['other.o', '-L' + str(root / 'lib')]
+    for options in [('-MMD',), ('-MP', '-c'), ('-MF', 'bad', '-c'),
+                    ('-g', '-c'), ('-MMD', '-c', '-MTa', '-MQb')]:
+        assert not run('gcc', *options, 'one.c', status=2)[1]
+    for path in ('one.c', './one.o', '.'):
+        run('gcc', '-c', '-MD', '-MF', path, 'one.c', status=1)
+    run('gcc', bfd, '-c', '-MD', '-MF', './alias.o', '-o', 'alias.o', 'one.c', status=1)
+    assert not list(cwd.glob('alias.o*'))
+    for tool in ['cc1', 'gas', 'cc']:
+        options = [] if tool == 'cc' else [bfd]
+        run('gcc', *options, '-c', '-MD', '-MQone.o', 'one.c', fail=tool, status=23)
+        assert (cwd / 'one.o').read_text() == 'cc' and (cwd / 'one.d').read_text() == '-MMD'
+        assert not list(cwd.glob('one.[od].*'))
+    run('gcc', bfd, 'one.c', '-o', 'combined', fail='gld', status=23)
+    assert (cwd / 'combined').read_text() == 'cc' and not list(cwd.glob('combined.*'))
+    assert (cwd / 'one.c').read_text() == 'preserve'
 
 
 def check_marker(root):

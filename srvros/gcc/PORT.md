@@ -6,8 +6,10 @@ This is a native optimizing compiler for small static applications. TinyCC
 compiles GCC's C implementation inside SrvrOS. The resulting `cc1` and
 `cc1plus` preprocess, optimize and generate x86-64 assembly. The SrvrOS
 drivers `gcc` and `g++` launch those programs, then use the installed
-TinyCC-based `cc` for assembly, SDK runtime selection and linking. The
-compiler build also produces `libcpp`, `libiberty` and `libdecnumber`
+TinyCC-based `cc` for assembly, SDK runtime selection and linking by
+default. With the optional Binutils port installed, `-fuse-ld=bfd` selects
+GNU assembly and static linking for one invocation. The compiler build
+also produces `libcpp`, `libiberty` and `libdecnumber`
 objects. This release can build the C and C++ front ends without GMP,
 MPFR or a previous C++ compiler.
 
@@ -17,7 +19,8 @@ From the SrvrOS checkout, create a fresh developer volume with
 `tools/host-env.sh make devkit-sources DEVKIT_TOOLS=gcc`. Use the matching
 self-hosting UEFI image with `/fat/bin/cc`, `/fat/bin/ar`, the SDK libraries
 under `/fat/sdk/lib` and the build workspace mounted at `/build`. Keep
-the compiler suite on its own 512 MiB volume. A reference cross-build used
+the compiler suite on its own 512 MiB volume or use the 1 GiB combined
+profile with Binutils. A reference cross-build used
 193 MiB for the GCC tree alone, including a 26.1 MiB `backend.o`, 18.2 MiB
 `cc1` and 19.9 MiB `cc1plus`. Allow extra space for filesystem allocation,
 the developer SDK, tests and intermediate writes.
@@ -32,8 +35,11 @@ run /fat/bin/sh /devkit/sdk/gcc/test.sh
 
 Wait for `DEVKIT_CC_OK` before starting GCC. The developer compiler uses
 the SDK's large-heap configuration and streams large ELF files to exFAT.
-The ordinary descriptor path has a 16 MiB limit, below the size of
-`backend.o` and both compiler executables. A fresh `build.sh` compiles
+The current kernel permits up to 128 MiB in an ordinary writable file
+descriptor's buffer. December 22 images still have the 16 MiB limit,
+below the size of `backend.o` and both compiler executables. GNU tools
+use ordinary descriptors, so use a current image for large objects and
+executables and allow memory for their buffers. A fresh `build.sh` compiles
 the C sources and combines them with bounded `-r` links. It reports
 `GCC_BUILD_backend`, `GCC_LINKED_cc1` and `GCC_LINKED_cc1plus`.
 
@@ -93,6 +99,72 @@ The launcher looks for front ends, `include/`, `cxx/` and `support.o` under
 Override these defaults with `SRVROS_GCC_ROOT`, `SRVROS_INCLUDE` and
 `SRVROS_CC` respectively. Use absolute paths for relocatable builds.
 
+## Dependency files
+
+For a single compilation with either assembler, pass `-c -MMD` for
+project dependencies or `-c -MD` to include compiler and SDK headers.
+GCC's own preprocessor discovers the headers. Explicit `-I` paths take
+precedence over the launcher's system include paths.
+
+```sh
+/devkit/sdk/bin/gcc -O2 -c -MMD -MP -MF utility.d -MQ utility.o utility.c
+/devkit/sdk/bin/g++ -c -MD -MT main.o -o main.o main.cpp
+```
+
+The default dependency filename replaces the object's suffix with `.d`.
+`-MF` names another file. `-MQ` quotes a make target such as an object
+path with spaces or dollar signs, and `-MT` passes a literal make target.
+Without either, the driver uses `-MQ` with the output path. `-MP` adds
+phony rules for included headers. Use one dependency file and one target,
+and keep output paths distinct from inputs and included headers. Avoid
+hash signs, colons and line breaks in filenames with this GCC version.
+Compiler and assembler failures leave the previous object and dependency
+file in place. Raw assembly has no preprocessor dependencies.
+
+## Optional GNU assembler and linker
+
+Fetch the [Binutils source](../binutils/PORT.md) and stage both ports
+from the matched SrvrOS checkout.
+
+```sh
+python3 ports/srvros/binutils/fetch.py
+tools/host-env.sh make devkit-sources DEVKIT_TOOLS="gcc binutils"
+```
+
+Run the compiler and GCC scripts above, then run these monitor commands.
+
+```text
+run /fat/bin/sh /devkit/sdk/binutils/test.sh
+run /fat/bin/sh /devkit/sdk/gcc/check-gnu.sh
+```
+
+The combined check runs `gnu.sh` in the GCC directory. Look for
+`gnu.o: gnu.c gnu.h`, `GCC_GNU_C_OK`, `multiply`, `gnu.c:4`,
+`GCC_GNU_CXX_OK` and `GCC_GNU_OK`. It compiles and runs C and C++
+applications and looks up the first instruction in the C object.
+These example commands run from a writable project directory.
+
+```sh
+/devkit/sdk/bin/gcc -fuse-ld=bfd -g -MMD -c utility.c
+/devkit/sdk/bin/gcc -fuse-ld=bfd -g -o demo main.c utility.o
+/devkit/sdk/bin/g++ -fuse-ld=bfd -O2 -g -o example example.cpp
+```
+
+Pass `-fuse-ld=bfd` at both compile and link time. It selects
+`/devkit/sdk/bin/gas --64` and `/devkit/sdk/bin/gld`. Override the root
+for these tools and the `lib/` directory with `SRVROS_GNU_SDK`.
+The linker uses the staged `app.ld` under `SRVROS_GCC_ROOT`, based on
+the matched OS application script with a 16 MiB image base and 4 KiB
+pages. A padding byte in each of `.rodata` and `.data` keeps GNU ld from
+emitting a misaligned empty segment for programs without constants or
+global data. The driver links `crt.o` first, preserves explicit input order and searches
+`libsrvrui.a` and `libc.a` as a group. `-nostdlib` omits the startup
+object and implicit libraries, including C++ support.
+
+GNU mode runs the preprocessor for `.S` files and sends `.s` directly
+to the assembler. `-g` or `-gdwarf-2` requests DWARF2 debug information.
+The default assembler path accepts these flags only for `-S` output.
+
 ## Supported subset
 
 * One source per `-E`, `-S` or `-c` call. Link multiple C or C++ sources,
@@ -114,8 +186,8 @@ Override these defaults with `SRVROS_GCC_ROOT`, `SRVROS_INCLUDE` and
   support, exceptions and RTTI are outside this subset. Use
   `-nostdinc++ -nostdlib++` with suitable separate include and library
   arguments when supplying an independent C++ runtime.
-* No PCH, dynamic linking, GCC specs, multilib, GCC bootstrap comparison,
-  GNU assembler or full libgcc runtime. Unwind data and optional alignment,
+* No PCH, dynamic linking, GCC specs, multilib, GCC bootstrap comparison
+  or full libgcc runtime. Unwind data and optional alignment,
   weak symbol and section merging features are restricted. Some assembler
   directives, SSE instructions, compiler helper calls and C++ static
   initialization patterns can still fail. GNU extensions beyond this
@@ -189,3 +261,13 @@ and cleanup, and exercises the marker transformation on a graph with cycles,
 shared nodes and repeated collections. Pass the GCC staging directory as
 an optional argument to check that preprocessing selects malloc-backed
 page groups. Guest scripts exercise actual compiler output.
+
+Run `python3 ports/srvros/gcc/test_gnu.py` on x86-64 Linux with GCC,
+G++ and GNU Binutils for a real assembler and linker test. The test uses
+a minimal Linux startup, checks the static C and C++ executables, verifies
+make dependencies and DWARF source lines, and builds and runs a file
+larger than 16 MiB. For a prepared cross SDK, add `--sdk PATH`. This
+requires Linux-hosted `gcc/cc1`, `gcc/cc1plus`, `bin/gas`, `bin/gld`,
+`bin/addr2line`, the staged GCC headers, `gcc/app.ld`, target
+`gcc/support.o` and matching SDK `include/` and `lib/`. This mode checks
+the target ELF layout and source lines without executing SrvrOS binaries.
