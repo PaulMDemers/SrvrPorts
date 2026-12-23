@@ -2,13 +2,18 @@
 from pathlib import Path
 from hashlib import sha256
 import shutil
+import subprocess
 import sys
 import tarfile
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 VERSION = "Python-3.10.19"
 SOURCE = HERE.parents[1] / "upstream/python3" / (VERSION + ".tar.xz")
 DIGEST = "c8f4a596572201d81dd7df91f70e177e19a70f1d489968b54b5fbbf29a97c076"
+ZLIB = HERE.parents[1] / "upstream/zlib"
+ZLIB_UNITS = "adler32 crc32 deflate inffast inflate inftrees trees zutil".split()
+SQLITE_UNITS = "cache connection cursor microprotocols module prepare_protocol row statement util"
 
 
 def select(make, setup):
@@ -27,6 +32,8 @@ def select(make, setup):
         "_posixsubprocess": ["_posixsubprocess.c"],
         "_random": ["_randommodule.c"],
         "_sha512": ["sha512module.c"],
+        "zlib": ["zlibmodule.c"],
+        "_sqlite3": ["_sqlite/" + name + ".c" for name in SQLITE_UNITS.split()],
     })
     sources = []
     for line in make.replace("\\\n", " ").splitlines():
@@ -36,6 +43,26 @@ def select(make, setup):
     sources += ["Python/frozen.c", "Python/dynload_stub.c", "Programs/python.c"]
     sources.extend("Modules/"+f for files in modules.values() for f in files)
     return modules, sources
+
+
+def stage_sqlite(dest):
+    # Reuse the engine configuration and VFS of the native SQLite command.
+    # Only the library inputs belong in the interpreter's source tree.
+    engine = dest / "sqlite"
+    engine.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest) as tmp:
+        subprocess.run([sys.executable, HERE.parent / "sqlite/guest.py", tmp], check=True)
+        for name in ("README.srvros", "config.h", "sqlite3.h", "sqlite3.c", "vfs.c"):
+            shutil.copyfile(Path(tmp) / name, engine / name)
+
+    # SQLite omits the deprecated shared-cache API and runs single-threaded.
+    module = dest / "Modules/_sqlite/module.c"
+    module.write_text(module.read_text().replace(
+        "rc = sqlite3_enable_shared_cache(do_enable);",
+        "/* SrvrOS omits shared cache. */\n    rc = do_enable ? SQLITE_ERROR : SQLITE_OK;"))
+    dbapi = dest / "lib/python3.10/sqlite3/dbapi2.py"
+    dbapi.write_text(dbapi.read_text().replace(
+        "threadsafety = 1", "threadsafety = 0  # SrvrOS uses SQLITE_THREADSAFE=0"))
 
 
 def stage(dest):
@@ -59,6 +86,7 @@ def stage(dest):
                 raise ValueError(name)
             part = name.parts[0]
             if part == "Lib" and name.suffix == ".py" and (len(name.parts) == 2 or
+                    (len(name.parts) == 3 and name.parts[1] == "sqlite3") or
                     name.parts[1] in {"encodings", "collections", "json", "importlib",
                                       "logging", "re", "urllib", "xml", "concurrent", "pathlib"}):
                 name = Path("lib/python3.10") / name.relative_to("Lib")
@@ -84,23 +112,50 @@ def stage(dest):
     for fn in ("sinh", "cosh", "tanh"):
         text = text.replace(f"FUNC1({fn}, {fn},", f"FUNC1({fn}, srv_{fn},")
     math.write_text(text)
-    for name in ("pyconfig.h", "smoke.py", "hyperbolic.h"):
+    for name in ("pyconfig.h", "smoke.py", "sqlite_smoke.py", "hyperbolic.h"):
         shutil.copyfile(HERE/name, dest/name)
+    stage_sqlite(dest)
+    # Keep the pinned compressor and its license on the source disk. Group
+    # the eight objects in one invocation to stay within the guest argv limit.
+    zdir = dest / "zlib"
+    zdir.mkdir(exist_ok=True)
+    units = [name + ".c" for name in ZLIB_UNITS]
+    headers = sorted(p.name for p in ZLIB.glob("*.h"))
+    for name in ["LICENSE", *units, *headers]:
+        shutil.copyfile(ZLIB / name, zdir / name)
     lines = ["CC = /build/sdk/bootstrap/workcc",
-             "CFLAGS = -DPy_BUILD_CORE_BUILTIN -I. -IInclude -IInclude/internal -IModules/_io -IParser",
-             "all: python3"]
+             "CFLAGS = -DPy_BUILD_CORE_BUILTIN -I. -IInclude -IInclude/internal -IModules/_io -IParser -Izlib",
+             "all: python3",
+             "ZLIB_SRC = " + " ".join("zlib/" + name for name in units),
+             "ZLIB_HDR = " + " ".join("zlib/" + name for name in headers),
+             "zlib.o: $(ZLIB_SRC) $(ZLIB_HDR)",
+             "\t$(CC) -Izlib -r -o $@ $(ZLIB_SRC)",
+             "sqlite3.o: sqlite/sqlite3.c sqlite/config.h",
+             "\t$(CC) -Isqlite -c -o $@ $<",
+             "vfs.o: sqlite/vfs.c sqlite/config.h sqlite/sqlite3.h",
+             "\t$(CC) -Isqlite -c -o $@ $<"]
     objects = []
     for i, name in enumerate(sources):
         if not (dest/name).is_file():
             raise ValueError(name)
         obj = f"p{i}.o"
         objects.append(obj)
-        lines += [f"{obj}: {name} pyconfig.h", "\t$(CC) $(CFLAGS) -c -o $@ $<"]
+        deps = " $(ZLIB_HDR)" if name == "Modules/zlibmodule.c" else ""
+        flags = ""
+        if name.startswith("Modules/_sqlite/"):
+            deps = " sqlite/sqlite3.h"
+            flags = " -Isqlite -IModules/_sqlite -DSQLITE_OMIT_LOAD_EXTENSION"
+        lines += [f"{obj}: {name} pyconfig.h{deps}", f"\t$(CC) $(CFLAGS){flags} -c -o $@ $<"]
+    objects.extend(("zlib.o", "sqlite3.o", "vfs.o"))
     groups = []
     for i in range(0, len(objects), 12):
         part = f"group{i}.o"
         groups.append(part)
         lines += [part + ": " + " ".join(objects[i:i+12]), "\t$(CC) -r -o $@ $^"]
+    # Leave three slots for the compiler, -o and output in the final link.
+    if len(groups) > 13:
+        lines += ["extra.o: " + " ".join(groups[12:]), "\t$(CC) -r -o $@ $^"]
+        groups[12:] = ["extra.o"]
     lines += ["python3: " + " ".join(groups), "\t$(CC) -o $@ $^"]
     (dest/"Makefile").write_text("\n".join(lines)+"\n")
     (dest/"build.sh").write_text("set -e\n/fat/bin/gmake -r\n./python3 -V\n")

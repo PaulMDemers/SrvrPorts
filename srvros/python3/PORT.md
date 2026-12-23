@@ -12,8 +12,36 @@ configure, derives the compilation list from Makefile.pre.in and Modules/Setup
 and generates the static module table from Modules/config.c.in. It omits
 ttyname_r, which requires a sysconf key outside the SDK profile.
 The interpreter calls the SDK's getrandom for hash initialization. Static
-modules include math, select, fcntl, _posixsubprocess, _sha512 and _random.
+modules include math, select, fcntl, _posixsubprocess, _sha512, _random,
+zlib and _sqlite3.
 The private hyperbolic functions use the existing exponential helpers.
+
+The Python `zlib` extension links the DEFLATE and inflate sources from
+`upstream/zlib` (1.3.2, gitlink `da607da739fa6047df13e66a2af6b8bec7c2a498`).
+Initialize that submodule before staging. The recipe copies the selected
+sources, headers and license to `zlib/` on the disk. TinyCC groups them
+into one relocatable object to fit the guest command limits. The shipped
+`gzip`, `zipfile` and `zipimport` modules use the built-in extension.
+Neither a system libz nor a dynamic extension loader is required.
+
+The `sqlite3` package uses CPython's built-in `_sqlite3` binding with
+the public-domain SQLite 3.53.1 amalgamation, configuration and VFS
+from the [native SQLite port](../sqlite/README.md). The staging script
+reuses that port's source preparation and omits its command shell.
+The amalgamation needs the large-heap development compiler. The staged
+Python binding reports `threadsafety = 0`, rejects enabling shared cache
+and omits loadable extensions.
+
+Use a single thread and one persistent database connection per process.
+Keep DELETE rollback journals and FULL synchronous mode. Python does
+not enforce these settings. The VFS holds a write lock for the lifetime
+of the connection, including read-only connections. Never open or
+manipulate a database or its journal through another file descriptor
+while it is open. Close the database explicitly before unmounting.
+The reopen test checks a clean remount only. Crash recovery and
+power-loss durability are outside this profile.
+
+## Build and check
 
 Prepare with `python3 ports/srvros/python3/stage.py DEST`. The integrated
 developer disk sets the compiler in the generated Makefile, stages the
@@ -26,13 +54,41 @@ From that directory in SrvrOS run the following commands.
 ```
 
 The smoke script checks Python 3.10 semantics and writes and rereads a JSON
-manifest. Cross-linking on the host exercises compilation only. Use trusted
-scripts. The staged subset covers basic local scripting. Extension loading,
+manifest. It rejects truncated zlib data, copies a partial decompression
+stream, round-trips binary data through `payload.gz` and a DEFLATED entry
+in `package.zip`, verifies the ZIP CRCs and imports a package from that
+archive. Expect `CPYTHON_ZLIB_OK` followed by `CPYTHON_SMOKE_OK`.
+
+To check persistence, run the write command once with a fresh filename
+in a writable directory. Close the guest cleanly, remount the same disk,
+return to that directory and run the read command.
+
+```sh
+./python3 -B -S sqlite_smoke.py write smoke.db
+# After remount
+./python3 -B -S sqlite_smoke.py read smoke.db
+```
+
+Expect `CPYTHON_SQLITE_WRITE_OK` and then `CPYTHON_SQLITE_READ_OK`.
+The first process commits two rows including binary data and rolls back
+a deletion. Both processes check database integrity and the exact rows.
+Read mode fails for a missing database.
+
+Run `python3 -B ports/srvros/python3/test_host.py` on x86-64 Linux with
+GNU Make and a C compiler. It checks guest command sizes, builds the staged
+interpreter and runs the smoke script, then reads both archives with the
+host Python. It also exercises SQLite write and reopen in separate
+processes on a single host filesystem. The Linux build enables glibc's
+`timegm` and links the system math and pthread libraries. Cross-linking
+with the SDK compiler exercises compilation only.
+
+Use trusted scripts. The staged subset covers basic local scripting. Extension loading,
 pip, complete standard-library coverage, native threading and non-ASCII
 filenames remain outside this profile. Python source files for some optional
 modules are present even if their dependencies are unavailable.
 
-An offline UEFI guest built the interpreter with GNU Make and the development
+Before the zlib and SQLite additions an offline UEFI guest built the
+interpreter with GNU Make and the development
 compiler and printed `Python 3.10.19` and `CPYTHON_SMOKE_OK`. The same
 interpreter configured the Meson C demo, launched compiler checks and
 produced the Ninja manifest. The development disk remounted writable.

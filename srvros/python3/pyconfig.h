@@ -134,3 +134,4 @@
 #define HAVE_GRP_H 1
 #define HAVE_GETPGRP 1
 #define HAVE_PIPE2 1
+#define HAVE_ZLIB_COPY 1
