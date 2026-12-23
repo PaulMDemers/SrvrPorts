@@ -36,6 +36,25 @@ export M4=/devkit/sdk/m4/m4
 Expect `FLEX_SMOKE_42`. The source build script uses bootstrap workcc,
 replaced with `/devkit/sdk/bin/cc` on the development disk.
 
+## Live source build
+
+Build [GNU M4](../m4/PORT.md) first. Extract the verified flex release
+into an empty sibling directory, stripping the archive's top-level
+directory. From the flex release root on the live system run
+
+```sh
+/fat/bin/sh /out/ports/srvros/flex/live.sh /out/ports/srvros/flex
+```
+
+The script applies the same patch as host staging and passes `/fat/bin/cc`
+to the shared `build.sh`. It uses `../m4/src/m4` relative to the release
+root to generate a scanner, compiles it and checks its complete output
+against `FLEX_SMOKE_42`. The executable remains at `src/flex`. The
+archive-capable SDK includes the TinyCC conversion helpers in crt.o.
+For subsequent scanner generation, put M4 on PATH or set its absolute
+path with `export M4=/out/local/bin/m4` after installing both tools in
+`/out/local/bin`.
+
 In the SrvrOS development disk run `gen2/test2`, flex generated a scanner
 with GNU M4. The native C compiler built it, the scanner printed
 `FLEX_SMOKE_42` and the harness reported `DEVKIT_FLEX_OK`.

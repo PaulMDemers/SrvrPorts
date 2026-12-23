@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 
@@ -25,13 +26,7 @@ def stage(dest):
             path = dest / name
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(src.extractfile(member).read())
-    # No symlink file type, readlinkat or libgen.h in this SDK. Keep the
-    # original path-based pcfiledir handling without following links.
-    path = dest / 'libpkgconf/pkg.c'
-    text = path.read_text().replace('#include <libgen.h>   // basename/dirname', '')
-    start = text.index('#ifndef _WIN32', text.index('pkg_get_parent_dir('))
-    end = text.index('#endif', start) + len('#endif')
-    path.write_text(text[:start] + text[end:])
+    subprocess.run(['patch', '-p1', '-i', HERE / 'srvros.patch'], cwd=dest, check=True)
     shutil.copyfile(HERE / 'config.h', dest / 'libpkgconf/config.h')
     for name in ('build.sh', 'smoke.sh', 'demo.pc', 'base.pc'):
         shutil.copyfile(HERE / name, dest / name)

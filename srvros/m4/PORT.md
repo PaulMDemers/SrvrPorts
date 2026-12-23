@@ -36,6 +36,22 @@ guest directory run
 Expect `M4_SMOKE_OK` and `ab-cd` on separate lines. The other generator
 ports expect the binary in `/devkit/sdk/m4/m4`.
 
+## Live source build
+
+Extract the verified release into an empty `m4` directory, stripping the
+archive's top-level directory. From that release root on the live system run
+
+```sh
+/fat/bin/sh /out/ports/srvros/m4/live.sh /out/ports/srvros/m4
+```
+
+The script copies the selected library sources into `src`, applies the
+same patch as host staging, and passes `/fat/bin/cc` to the shared
+`build.sh`. It compares the complete macro processor output with the
+expected two lines and leaves the executable at `src/m4`. The upstream
+`m4/` subdirectory holds macros. Keep the release tree beside the flex
+release while building its scanner.
+
 The GNU regex adaptation gives an empty DFA node set capacity for one
 element. The SDK returns NULL from malloc(0), which otherwise causes a
 false memory exhaustion diagnostic. The Bison path extraction pattern

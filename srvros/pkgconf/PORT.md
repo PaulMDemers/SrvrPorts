@@ -7,6 +7,7 @@ At import its SHA-512 also matched the
 [Alpine 3.23 package](https://raw.githubusercontent.com/alpinelinux/aports/3.23-stable/main/pkgconf/APKBUILD).
 See COPYING, AUTHORS and the individual source notices.
 
+`stage.py` applies `srvros.patch` with `patch -p1` on the host.
 The guest build compiles the upstream CLI and libpkgconf. The configuration
 uses the release's BSD helper implementations, disables symlink traversal
 when finding the parent of a .pc file and uses `/build/sdk/lib/pkgconfig`
@@ -33,6 +34,20 @@ For a disposable guest, copy the staged sources and run `sh build.sh`
 and `sh smoke.sh` in that directory. The SDK needs the new libc strtok,
 `/build/sdk/bootstrap/workcc` and `/build/sdk/ar/ar`. The library is built
 as `libpkgconf.a`. Linux runtime tests and a TinyCC cross-link passed.
+
+For a live source build, unpack the verified archive into a fresh directory.
+Enter its release root and set `recipe` to the absolute path of
+`ports/srvros/pkgconf` on the guest. The live profile uses `/fat/bin/cc`
+and `/fat/bin/ar` from the archive-capable SDK.
+
+```sh
+/fat/bin/patch -p1 -i "$recipe/srvros.patch"
+cp "$recipe/config.h" libpkgconf/config.h
+/fat/bin/sh "$recipe/build.sh" live
+cp "$recipe/base.pc" base.pc
+cp "$recipe/demo.pc" demo.pc
+/fat/bin/sh "$recipe/smoke.sh"
+```
 
 The developer-volume QEMU run compiled and tested the profile with
 `/devkit/sdk/bin/cc` and `/fat/bin/ar`. Its
