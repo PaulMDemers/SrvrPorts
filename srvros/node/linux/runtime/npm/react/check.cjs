@@ -5,6 +5,8 @@ const { createRequire } = require('node:module')
 const { execFileSync } = require('node:child_process')
 const root = createRequire('/vol/package.json')
 const { checkPlatform } = require('/fat/apps/npm.app/node_modules/npm-install-checks')
+const embedded = fs.existsSync('/vol/node_modules/rollup/srvros/package.json')
+const provider = name => embedded ? '/vol/node_modules/' + name.split('/')[0].slice(1) + '/srvros' : name
 const target = { os: ['srvros'], cpu: ['x64'], libc: ['srvros'] }
 assert.equal(process.platform, 'srvros')
 checkPlatform(target)
@@ -12,10 +14,11 @@ for (const mismatch of [{ os: 'linux' }, { cpu: 'arm64' }, { libc: 'glibc' }, { 
   assert.throws(() => checkPlatform({ ...target, ...mismatch }), { code: 'EBADPLATFORM' })
 }
 for (const [name, version] of [['@rollup/rollup-srvros-x64', '4.40.2'], ['@esbuild/srvros-x64', '0.25.12']]) {
-  const pkg = root(name + '/package.json')
+  const pkg = root(provider(name) + '/package.json')
+  assert.equal(pkg.name, name)
   assert.equal(pkg.version, version)
   checkPlatform(pkg)
-  const path = root.resolve(name)
+  const path = root.resolve(provider(name))
   assert.equal(fs.readFileSync(path).toString('hex', 0, 4), '7f454c46')
 }
 for (const name of ['@rollup/wasm-node', '@rollup/rollup-linux-x64-gnu', '@esbuild/linux-x64', 'fsevents']) {
@@ -26,7 +29,7 @@ assert.equal(execFileSync('/vol/node_modules/.bin/esbuild', ['--version'], { enc
 console.log('npm platform selection and esbuild verified')
 
 async function test() {
-  const binding = root('@rollup/rollup-srvros-x64')
+  const binding = root(provider('@rollup/rollup-srvros-x64'))
   const native = root('/vol/node_modules/rollup/dist/native.js')
   assert.equal(binding.parse, native.parse)
   assert.equal(binding.parseAsync, native.parseAsync)

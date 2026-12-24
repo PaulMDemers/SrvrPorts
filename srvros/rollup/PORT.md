@@ -57,6 +57,17 @@ The analogous esbuild package uses the same platform selectors.
 Neither package is published to npm. The M29 test retains the WebAssembly
 Rollup profile for comparison.
 
+The [M31 registry image](../../../docs/node-port.md#direct-npm-installs-for-frontend-projects-m31)
+downloads the client in the guest using npm. For the pinned public
+archive the extraction hook installs the SDK addon and notices under
+`rollup/srvros` and adds that directory to the installed client's
+platform lookup. The project requires no local archive references.
+
+For [fresh installs](../../../docs/node-port.md#fresh-frontend-dependency-resolution-m32)
+npm can prefer 4.40.2 when a dependency range allows it. For example,
+Vite 6.4.6 accepts `^4.34.9`. Newer exact versions still need their
+own compatible SDK build. npm aliases use the original package identity.
+
 ## Verification
 
 The [matched M30 test](../../../docs/node-port.md#m30-verification)
@@ -65,3 +76,8 @@ Synchronous and asynchronous parsing, eight concurrent jobs, JSX,
 Unicode, syntax errors and three hash encodings passed. Vite transformed
 seven modules for the TypeScript template and 32 for React. The guest
 served both projects in development and from their production output.
+
+In the [M32 test](../../../docs/node-port.md#m32-verification), npm
+resolved the public Rollup client from Vite's range without an existing
+lockfile. Both builds and a separate aliased client passed on Q35/KVM.
+The aliased client parsed JavaScript asynchronously with the same addon.

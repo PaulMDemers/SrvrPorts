@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, renameSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 
+assert(!existsSync('deps'))
+assert(!existsSync('node_modules'))
 for (const [name, script, src] of [
   ['typed', 'tsc && vite build', 'src/main.ts'],
   ['react-app', 'tsc -b && vite build', 'src/App.tsx']
@@ -12,9 +14,17 @@ for (const [name, script, src] of [
   assert.equal(pkg.scripts.build, script)
   assert(existsSync(name + '/' + src))
   assert(!existsSync(name + '/node_modules'))
+  assert(!existsSync(name + '/package-lock.json'))
 }
-for (const file of ['package.json', 'package-lock.json']) {
-  assert(!existsSync(file))
-  renameSync('config/' + file, file)
+assert(!existsSync('package.json'))
+assert(!existsSync('package-lock.json'))
+assert(!existsSync('npm-shrinkwrap.json'))
+if (existsSync('config/package.json')) {
+  for (const file of ['package.json', 'package-lock.json']) renameSync('config/' + file, file)
+} else {
+  assert(!existsSync('config/package-lock.json'))
+  const root = { name: 'typed-frontends', private: true, workspaces: ['typed', 'react-app'] }
+  writeFileSync('package.json', JSON.stringify(root, null, 2) + '\n')
+  console.log('Fresh workspaces without lockfiles or overrides')
 }
 console.log('TypeScript templates verified')

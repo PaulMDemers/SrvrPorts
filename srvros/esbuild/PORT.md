@@ -1,6 +1,6 @@
 # esbuild for SrvrOS
 
-This Linux x86-64 recipe builds two static SrvrOS x86-64 executables for
+This Linux x86-64 recipe builds three static SrvrOS x86-64 executables for
 the JavaScript service clients in the [Node workspaces](../node/linux/runtime/npm/frontend/package-lock.json).
 Run from a matched SrvrOS checkout with the normal SDK prerequisites,
 Python 3.11+, curl, tar and GNU binutils. The first build needs access to
@@ -12,12 +12,23 @@ make -j2 node-vite-image
 make -j2 test-node-vite NODE_APP_FLAGS=--kvm
 ```
 
-The image includes both services in /fat/bin and license notices in the
+The M29 image includes the 0.25.12 and 0.21.5 services in /fat/bin and license notices in the
 esbuild.app bundle. Run `/fat/bin/esbuild-0.25.12 --version` in the guest
 shell. For a single project, set `ESBUILD_BINARY_PATH` to the executable
 matching its npm esbuild client version before running the install script.
 The [M29 test](../../../tools/node_vite.py) uses each client's installer
 separately because the two clients in the workspace need different versions.
+
+The [M31 registry image](../../../docs/node-port.md#direct-npm-installs-for-frontend-projects-m31)
+also supports both versions. It selects the native package at npm
+extraction time using the public client URL, version and integrity.
+In that image leave `ESBUILD_BINARY_PATH` unset. The client resolves its
+matching service relative to the installed package.
+
+The [M32 test](../../../docs/node-port.md#fresh-frontend-dependency-resolution-m32)
+adds esbuild 0.28.1 to the registry image. npm selects compatible
+versions for dependency ranges from [the provider list](../node/linux/runtime/npm/providers.json).
+The alias fixture installs two esbuild versions side by side.
 
 ## Sources
 
@@ -32,7 +43,10 @@ Go installation are read-only inputs to the adaptation.
 - [esbuild 0.25.12](https://github.com/evanw/esbuild/tree/v0.25.12)
   for Vite 6.3.5 and [esbuild 0.21.5](https://github.com/evanw/esbuild/tree/v0.21.5)
   for Vite 5.4.21, upstream Go modules, MIT.
-- Both pin [golang.org/x/sys](https://github.com/golang/sys/tree/c0bba94af5f8)
+- [esbuild 0.28.1](https://github.com/evanw/esbuild/tree/v0.28.1)
+  for the alias test, upstream Go module, MIT. The build verifies
+  `h1:ds+yuRyUaZGx++GR56CrCeuXh8PVhVM4xq8v7PNELFc=`.
+- All three pin [golang.org/x/sys](https://github.com/golang/sys/tree/c0bba94af5f8)
   at v0.0.0-20220715151400-c0bba94af5f8, BSD 3-Clause, verified by
   their go.sum files.
 
@@ -45,6 +59,11 @@ version checks, TypeScript transforms and file bundles with Node
 `c7d10158bc31036de6783d66beaaaf551e3167aa`. Both Vite projects
 passed development, production and preview checks. See the
 [verification notes](../../../docs/node-port.md#m29-verification).
+
+The [M32 Q35/KVM test](../../../docs/node-port.md#m32-verification)
+ran 0.25.12 with Vite 6.4.6. A separate public install used npm aliases
+for 0.21.5 and 0.28.1 in the same project. Each service transformed
+TypeScript and matched its SDK build byte for byte.
 
 ## Target profile
 

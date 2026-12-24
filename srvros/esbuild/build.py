@@ -14,6 +14,7 @@ out = root / 'build/esbuild'
 toolchain = 'go1.24.6.linux-amd64.tar.gz'
 digest = 'bbca37cc395c974ffa4893ee35819ad23ebb27426df87af92e93a9ec66ef8712'
 packages = {
+    '0.28.1': 'h1:ds+yuRyUaZGx++GR56CrCeuXh8PVhVM4xq8v7PNELFc=',
     '0.25.12': 'h1:7kIg7aG2++vhheW5YCzut1q1AjehYVQU752NcMuGVsw=',
     '0.21.5': 'h1:oShm8TT5QUhf6vM7teg0nmd14eHu64dPmVluC2f4DMg=',
 }

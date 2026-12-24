@@ -1,4 +1,6 @@
 """Adapt a private copy of the bundled npm 11 CLI for the SrvrOS SDK."""
+import json
+import shutil
 from pathlib import Path
 import sys
 
@@ -30,5 +32,67 @@ def adapt(npm):
         config.write("\nmaxsockets=2\n")
 
 
+def native(npm, build):
+    """Add SDK artifacts and selectors, without downloading or staging npm archives."""
+    here = Path(__file__).parent
+    clients = []
+    for name, releases in json.loads((here / 'providers.json').read_bytes()).items():
+        for version, integrity in releases.items():
+            if name == 'rollup':
+                package = '@rollup/rollup-srvros-x64'
+                main = binary = 'rollup.srvros-x64.node'
+            elif name == 'esbuild':
+                package = '@esbuild/srvros-x64'
+                main, binary = 'bin/esbuild', 'esbuild-' + version
+            else:
+                raise ValueError(name)
+            expected = f'https://registry.npmjs.org/{name}/-/{name}-{version}.tgz'
+            directory = f'providers/{name}-{version}'
+            dest = npm / directory
+            (dest / main).parent.mkdir(parents=True)
+            shutil.copyfile(build / name / binary, dest / main)
+            meta = dict(name=package, version=version, main=main, os=['srvros'], cpu=['x64'],
+                        libc=['srvros'], private=True, license='MIT')
+            (dest / 'package.json').write_text(json.dumps(meta) + '\n')
+            notices = []
+            for path in sorted((build / name).glob('LICENSE-*')):
+                shutil.copyfile(path, dest / path.name)
+                notices.append(path.name)
+            clients.append(dict(client=name, name=package, version=version, resolved=expected,
+                                integrity=integrity, directory=directory, notices=notices))
+    (npm / 'providers.json').write_text(json.dumps(clients, indent=2) + '\n')
+    shutil.copyfile(here / 'native.cjs', npm / 'native.cjs')
+    # Use npm's abbreviated install metadata for dependency resolution.
+    # Pacote still requests full documents for historical/signature checks.
+    arborist = npm / 'node_modules/@npmcli/arborist/lib/arborist'
+    tree = arborist / 'build-ideal-tree.js'
+    text = tree.read_text()
+    if text.count('      fullMetadata: true,') != 1 or text.count('await promiseCallLimit(promises)') != 1:
+        raise ValueError('Unexpected Arborist manifest resolution')
+    text = text.replace('      fullMetadata: true,',
+                        '      fullMetadata: !!this.options.fullMetadata,\n      srvrosNative: true,')
+    tree.write_text(text.replace('await promiseCallLimit(promises)',
+                                 'await promiseCallLimit(promises, { limit: 4 })'))
+    picker = npm / 'node_modules/npm-pick-manifest/lib/index.js'
+    text = picker.read_text()
+    anchor = 'const defaultVer = distTags[defaultTag]'
+    if text.count(anchor) != 1:
+        raise ValueError('Unexpected npm range selection')
+    picker.write_text(text.replace(anchor,
+        "const defaultVer = (opts.srvrosNative && require('../../../native.cjs').preferred(packument, range)) || distTags[defaultTag]"))
+    reify = arborist / 'reify.js'
+    text = reify.read_text()
+    start = 'await pacote.extract(res, node.path, {'
+    end = "      // store nodes don't use Node class"
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise ValueError('Unexpected Arborist extraction site')
+    text = text.replace(start, 'const extracted = ' + start)
+    reify.write_text(text.replace(end,
+        "      await require('../../../../../native.cjs')(node, extracted)\n" + end))
+
+
 if __name__ == "__main__":
-    adapt(Path(sys.argv[1]))
+    dest = Path(sys.argv[1])
+    adapt(dest)
+    if len(sys.argv) == 3:
+        native(dest, Path(sys.argv[2]))

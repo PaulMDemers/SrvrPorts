@@ -817,6 +817,56 @@ SrvrOS `4a2054fe0c05e4dbb89b72c2be725a12c57c1c88` and SrvrPorts
 Q35/KVM installed 189 packages, rebooted, ran both generated projects'
 dev, build and preview scripts, and passed the HTTP and Chromium checks.
 
+## Direct public npm installs (M31)
+
+Use `make -j2 node-frontend-registry-image` to package the Linux-built native
+providers alongside npm. Run `make -j2 test-node-frontend-registry NODE_APP_FLAGS=--kvm`
+from SrvrOS for the [cold install and application checks](../../../docs/node-port.md#direct-npm-installs-for-frontend-projects-m31).
+The workspace uses the unmodified public lockfile. npm downloads
+the complete dependency tree from the public registry in QEMU.
+
+The [adapter](linux/runtime/npm/native.cjs) pairs official Rollup 4.40.2
+and esbuild 0.25.12 or 0.21.5 clients with SDK binaries. It checks the
+pinned archive URL and integrity and installs a private platform package
+inside the matching client before lifecycle scripts run. This changes
+the installed client files only. Other origins and versions pass through.
+Keep the SDK binary versions, source locks and selector tests in sync
+when updating dependencies. The plain CLI and M30 offline images retain
+their previous installation behavior.
+
+The [Q35/KVM run](../../../docs/node-port.md#m31-verification)
+used SrvrOS `d8bddd954b9842a6c5407bd38cb22e4df8c9cce3` and SrvrPorts
+`5958c5913dea64fcc36f711cd6de6cea6cd64a4c` with local M31 changes.
+The guest downloaded 183 distinct archives and installed 187 packages.
+Both projects passed type checks, development, production build,
+preview and Chromium interaction checks with the registry clients.
+
+## Fresh frontend dependency resolution (M32)
+
+Use `make -j2 test-node-fresh NODE_APP_FLAGS=--kvm` from SrvrOS.
+The [M32 guide](../../../docs/node-port.md#fresh-frontend-dependency-resolution-m32)
+describes the fresh disk, public registry and browser checks. The two
+generated projects keep their dependency ranges. The root manifest
+groups them into a workspace with no overrides or input lockfile.
+
+The registry image uses abbreviated installation metadata, a bounded
+prefetch queue and the [native provider list](linux/runtime/npm/providers.json).
+For ranges the npm picker prefers an available SrvrOS build only when
+the version satisfies the range and the public tarball URL and digest
+match. Normal tag and exact version selection are preserved. Other
+registries and unrecognized clients receive no binary substitution.
+The [alias fixture](linux/runtime/npm/aliases/package.json) requests
+Rollup 4 and esbuild 0.21.5 and 0.28.x under local package names.
+Each service stays with its client. The tests check the selected version,
+platform binaries, parser and TypeScript transforms.
+
+The [Q35/KVM test](../../../docs/node-port.md#m32-verification)
+used SrvrOS `d8bddd954b9842a6c5407bd38cb22e4df8c9cce3` and SrvrPorts
+`5958c5913dea64fcc36f711cd6de6cea6cd64a4c` with local M31 and M32
+changes. npm added 174 packages including the two workspace links.
+React 19.3.1, TypeScript 5.8.3 and Vite 6.4.6 passed development,
+production builds, preview and Chromium interaction checks.
+
 ## Upstream
 
 - Project: Node.js

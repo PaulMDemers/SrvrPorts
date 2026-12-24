@@ -310,3 +310,17 @@ include ports/srvros/rollup/build.mk
 test-node-react: node-npm-exec-image node-esbuild node-rollup $(NODE_RUNTIME_ISO)
 	$(PYTHON) tools/node_react.py --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
+
+.PHONY: node-frontend-registry-image test-node-frontend-registry
+node-frontend-registry-image: node-esbuild node-rollup $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(USER_SH) $(USER_ENV)
+	$(PYTHON) tools/node_npm_exec.py image --build $(NODE_RUNTIME_BUILD) --npm $(V8_SRC)/deps/npm \
+	    --sh $(USER_SH) --env $(USER_ENV) --app $(NODE_RUNTIME_PORT)/npm/cli --native-build build
+
+test-node-frontend-registry: node-frontend-registry-image $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_react.py --registry --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
+	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
+
+.PHONY: test-node-fresh
+test-node-fresh: node-frontend-registry-image $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_react.py --fresh --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
+	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
