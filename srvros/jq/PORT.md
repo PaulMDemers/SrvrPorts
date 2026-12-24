@@ -61,3 +61,14 @@ In SrvrOS under QEMU, `/devkit/sdk/jq/test.sh` compiled jq with
 `/devkit/sdk/bin/cc`, installed it and ran `./jq -M -n '6*7'`. The
 guest printed `42` without terminal color codes and reported
 `DEVKIT_JQ_OK`. The nine selected filters were checked on Linux.
+
+## Live source package
+
+Run `srvrports install jq` with the live package manager. The
+[catalog](../portkit/PORT.md) checks each selected release file,
+including the decNumber sources. The guest compiles `embed.c` and
+generates the builtin filter table from `src/builtin.jq`. The recipe
+uses the SDK developer heap and checks the result of a JSON array
+filter before installing `/out/local/bin/jq`, COPYING and AUTHORS.
+Expect `JQ_LIVE_OK`. After reboot, `/out/local/bin/jq -M -n '6*7'`
+should print 42.

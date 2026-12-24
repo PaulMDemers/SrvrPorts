@@ -43,3 +43,33 @@ compiled and installed the updated tr in SrvrOS, ran dash on
 `./configure` again and used `/fat/bin/gmake check-local`. This produced
 Makefile, compiled and executed hello and printed `AUTOMAKE_HELLO_OK`
 and `AUTOMAKE_OK`. The developer volume passed its filesystem check.
+
+## Native package
+
+Run `srvrports install automake` after the native package bootstrap.
+This first builds [Autoconf and its prerequisites](../autoconf/PORT.md#native-package).
+The live recipe exercises aclocal, automake, autoconf, Dash and the onboard
+GNU Make with the C fixture before publishing the scripts and templates.
+The installed launchers use `/out/local/bin/perl`. The versioned data trees
+are `/out/local/share/automake-1.17` and `/out/local/share/aclocal-1.17`.
+
+For an installed check in a fresh `/build` directory, run
+
+```sh
+export PATH=/out/local/bin:/fat/bin:/
+export CONFIG_SHELL=/out/local/bin/dash
+export SHELL=/out/local/bin/dash
+export MAKE=/fat/bin/gmake
+cd /build
+cp /out/ports/srvros/automake/configure.ac configure.ac
+cp /out/ports/srvros/automake/hello.c hello.c
+sed 's|/devkit/sdk/bin/cc|/fat/bin/cc|' /out/ports/srvros/automake/Makefile.am > Makefile.am
+aclocal
+automake --add-missing --copy
+autoconf
+dash ./configure
+gmake check-local
+```
+
+Expect `AUTOMAKE_HELLO_OK`. The same limits on larger projects apply.
+The Autoconf guide describes the host checks for both live packages.

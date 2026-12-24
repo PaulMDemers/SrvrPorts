@@ -36,6 +36,17 @@ test lists targets, compiles and links a two-step C project with the
 developer compiler, reruns it, cleans the outputs and rebuilds. Look for
 `1.7.2`, `NINJA_HELLO_OK` and `NINJA_BUILD_OK`.
 
+## Live source package
+
+Run `srvrports install ninja` after the live package bootstrap. Start
+with a fresh `/build` volume so there is space for Python, GCC and
+[uClibc++](../uclibcxx/PORT.md#live-source-package). The live recipe
+uses those fresh builds and the onboard `/fat/bin/cc`. It runs the
+same clean and incremental project test before printing `NINJA_LIVE_OK`.
+The resulting executable is `/out/local/bin/ninja`. Check the installed
+files with `srvrports check ninja`. The uClibc++ guide also covers the
+host source and build command comparison for these recipes.
+
 ## Adaptations and limits
 
 * The SDK build uses uClibc++ with exceptions and RTTI disabled. The patch
@@ -55,7 +66,7 @@ developer compiler, reruns it, cleans the outputs and rebuilds. Look for
 * Successful stat calls on files with unknown modification time return a
   timestamp of 1 to Ninja. Zero means absent to this version of Ninja.
   Jobs outside the console pool receive an EOF pipe for standard input.
-  Spawn file actions go directly to the kernel, which lacks /dev/null.
+  This keeps the port compatible with older kernels that lack /dev/null.
 
 Run `python3 ports/srvros/ninja/test_host.py` on Linux for a serial build
 with system C/C++ compilers and the host standard library. It exercises the

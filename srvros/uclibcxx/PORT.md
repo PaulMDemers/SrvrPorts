@@ -43,6 +43,31 @@ current configuration omits wchar streams, complex and valarray, doesn't
 provide all C library imports, and does not implement a complete libstdc++
 ABI. The static archive is specific to the SrvrOS toolchain.
 
+## Live source package
+
+After the SrvrOS `tools/portkit/build.sh` bootstrap, use
+`srvrports install uclibcxx` in a fresh live session. GCC brings in
+Python, which generates the same compile commands as the development
+disk. The recipe uses this build's compiler and the onboard archiver.
+It compiles and runs the stream and container test before reporting
+`UCLIBCXX_LIVE_OK`. The package installs the archive, 56 headers and
+both license texts. To build a C++98 program using that installation
+with `/out/local/bin` on PATH, run
+
+```sh
+g++ -nostdinc++ -nostdlib++ -I/out/local/include/uclibcxx -fno-threadsafe-statics -o app app.cpp /out/local/lib/libuclibcxx.a
+```
+
+On the host, `python3 ports/srvros/uclibcxx/generate_live.py` verifies
+the release lists and product manifests for uClibc++, Ninja and CMake.
+Use `--write` to regenerate them after changing the development selection.
+Run `python3 ports/srvros/uclibcxx/test_live.py PATH_TO_UNPACK` with a
+Linux build of the SrvrOS unpacker to compare live extraction, patching,
+headers and build commands against the development stages. The optional
+`--patch PATH` selects a Linux-hosted SrvrOS patch program.
+
+## Development disk checks
+
 Host checks used the adapted GCC 4.2.4 frontend and TinyCC assembler, with
 a host-linked run and separate links against a rebuilt SrvrOS runtime.
 The CMake 2.8.12.2 bootstrap stream probe and its 13 standard header

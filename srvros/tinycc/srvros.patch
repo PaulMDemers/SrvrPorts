@@ -539,3 +539,25 @@
 +}
 +
  LIBTCCAPI int tcc_add_library_path(TCCState *s, const char *pathname)
+--- a/tccelf.c
++++ b/tccelf.c
+@@ -2762,5 +2762,5 @@
+     DLLReference *dllref;
+ 
+-    read(fd, &ehdr, sizeof(ehdr));
++    read_object(fd, 0, &ehdr, sizeof(ehdr));
+ 
+     /* test CPU specific stuff */
+@@ -2832,5 +2832,12 @@
+         set_elf_sym(s1->dynsymtab_section, sym->st_value, sym->st_size,
+                     sym->st_info, sym->st_other, sym->st_shndx, name);
++    }
++
++    /* SrvrOS modules carry direct DT_NEEDED edges only. Let the runtime
++       resolve transitive siblings without searching host library paths. */
++    if (s1->output_type == TCC_OUTPUT_DLL) {
++        ret = 0;
++        goto the_end;
+     }
+ 
+     /* load all referenced DLLs */

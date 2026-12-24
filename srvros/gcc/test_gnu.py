@@ -58,19 +58,34 @@ def check_image(path, tls=True):
     assert bool(segments[3][6]) == tls
 
 
-def check(work, cross):
+def check(work, cross, live):
     sdk = cross or work / 'sdk'
     if not cross:
         linux_sdk(sdk)
-    env = dict(os.environ, SRVROS_GCC_ROOT=str(sdk / 'gcc'),
-               SRVROS_INCLUDE=str(sdk / 'include'), SRVROS_GNU_SDK=str(sdk))
+    flags = []
+    if live:
+        # The GNU tools and front ends live on /out. A link must pick up
+        # crt.o and the runtime archives from the independent /fat SDK.
+        prefix = work / 'out/local'
+        (prefix / 'lib').mkdir(parents=True)
+        (prefix / 'bin').symlink_to(sdk / 'bin')
+        (prefix / 'lib/gcc').symlink_to(sdk / 'gcc')
+        (prefix / 'libexec').mkdir()
+        (prefix / 'libexec/gcc').symlink_to(sdk / 'gcc')
+        (work / 'fat').mkdir()
+        (work / 'fat/sdk').symlink_to(sdk)
+        flags = ['-DSRVRPORTS', f'-DSRVROS_FS_ROOT="{work}"']
+        env = {k: v for k, v in os.environ.items() if not k.startswith('SRVROS_')}
+    else:
+        env = dict(os.environ, SRVROS_GCC_ROOT=str(sdk / 'gcc'),
+                   SRVROS_INCLUDE=str(sdk / 'include'), SRVROS_GNU_SDK=str(sdk))
 
     def run(*args):
         return subprocess.check_output(args, cwd=work, env=env, text=True, timeout=120)
 
     for name in ('gnu.c', 'gnu.cpp', 'gnu.h', 'probe.cpp', 'probe.c', 'multiply.c'):
         shutil.copyfile(HERE / name, work / name)
-    run('cc', '-O2', '-Wall', '-Wextra', '-Werror', '-o', 'gcc', HERE / 'driver.c')
+    run('cc', '-O2', '-Wall', '-Wextra', '-Werror', *flags, '-o', 'gcc', HERE / 'driver.c')
     (work / 'g++').hardlink_to(work / 'gcc')
     c, cpp = ('./gcc', '-fuse-ld=bfd'), ('./g++', '-fuse-ld=bfd')
     run(*c, '-g', '-MMD', '-MF', 'gnu.d', '-MQ', 'gnu.o', '-c', 'gnu.c', '-o', 'gnu.o')
@@ -85,6 +100,19 @@ def check(work, cross):
         assert not list(work.glob(executable + '.*'))
         if not cross:
             run('./' + executable)
+    (work / 'provider.c').write_text('int offset = 2; int plus(int a,int b) {return a+b;}\n')
+    (work / 'client.c').write_text('extern int offset, plus(int,int);\n'
+                                   'int adjust(int a) {return plus(a,offset);}\n')
+    run(*c, '-shared', '-o', 'provider.so', 'provider.c')
+    run(*c, '-fPIC', '-c', '-o', 'client.o', 'client.c')
+    run(*c, '-shared', '-o', 'client.so', 'client.o', './provider.so')
+    dynamic = run('readelf', '-dWr', 'client.so')
+    assert '[provider.so]' in dynamic and '[client.so]' in dynamic and 'TEXTREL' not in dynamic
+    assert 'R_X86_64_GLOB_DAT' in dynamic and 'R_X86_64_JUMP_SLOT' in dynamic
+    for library in ('provider.so', 'client.so'):
+        path = work / library
+        assert struct.unpack_from('<HH', path.read_bytes(), 16) == (3, 62)
+        assert not path.stat().st_mode & 0o111
     (work / 'minimal.c').write_text('int main(void) { return 0; }\n')
     run(*c, '-o', 'minimal', 'minimal.c')
     check_image(work / 'minimal')
@@ -114,6 +142,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sdk', type=Path, help='cross SDK with Linux-hosted GNU tools')
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as folder:
-        check(Path(folder), args.sdk.resolve() if args.sdk else None)
+    for live in (False, True):
+        with tempfile.TemporaryDirectory() as folder:
+            check(Path(folder), args.sdk.resolve() if args.sdk else None, live)
     print('GNU driver cross-link checks passed' if args.sdk else 'GNU driver Linux checks passed')

@@ -75,6 +75,30 @@ without C++ exceptions, RTTI or thread-safe local static initialization.
 The intended scope is simple C projects compatible with CMake 2.8 syntax
 and the SDK's compiler flags. Use trusted local sources.
 
+## Live source package
+
+Run `srvrports install cmake` after the live package bootstrap, with
+space in a fresh `/build` for Python, GCC and [uClibc++](../uclibcxx/PORT.md#live-source-package).
+The guest runs `stage.py --live` with the dependency interpreter.
+It renders KWSys headers from upstream templates, reads the release's
+bootstrap lists, and writes the native build commands. The recipe
+links with the development heap object and releases partial objects
+after linking. Expect `CMAKE_SCRIPT_OK 2.8.12.2`, `CMAKE_SMOKE_OK` and
+`CMAKE_LIVE_OK` before installation.
+
+The installed program finds modules under `/out/local/share/cmake-2.8`.
+Only the empty Visual Studio Fortran fixture is omitted from Modules.
+Use the live TinyCC path when configuring a C project. From a new build
+directory beside the source directory `demo`, run
+
+```sh
+/out/local/bin/cmake -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_C_COMPILER:FILEPATH=/fat/bin/cc -DCMAKE_MAKE_PROGRAM=/fat/bin/gmake ../demo
+/fat/bin/gmake
+```
+
+Use `srvrports check cmake` to check installed files and dependencies.
+The uClibc++ guide lists the host manifest and preparation checks.
+
 ## Validation
 
 Host probes compiled the bootstrap source lists with a Linux-hosted build

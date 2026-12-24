@@ -8,7 +8,7 @@ compiles GCC's C implementation inside SrvrOS. The resulting `cc1` and
 drivers `gcc` and `g++` launch those programs, then use the installed
 TinyCC-based `cc` for assembly, SDK runtime selection and linking by
 default. With the optional Binutils port installed, `-fuse-ld=bfd` selects
-GNU assembly and static linking for one invocation. The compiler build
+GNU assembly and linking for one invocation. The compiler build
 also produces `libcpp`, `libiberty` and `libdecnumber`
 objects. This release can build the C and C++ front ends without GMP,
 MPFR or a previous C++ compiler.
@@ -100,6 +100,15 @@ The launcher looks for front ends, `include/`, `cxx/` and `support.o` under
 Override these defaults with `SRVROS_GCC_ROOT`, `SRVROS_INCLUDE` and
 `SRVROS_CC` respectively. Use absolute paths for relocatable builds.
 
+The live package compiles both drivers with `-DSRVRPORTS`. They use
+`/out/local/libexec/gcc` for the front ends, `/out/local/lib/gcc` for private
+data, `/fat/sdk/include` for system headers and `/fat/bin/cc` for linking. For
+GNU links, `SRVROS_GNU_SDK` selects the tools under `bin/` and defaults
+to `/out/local`. Startup and runtime libraries come from `/fat/sdk/lib`.
+Before installation the package uses `SRVROS_GCC_ROOT` to run the newly
+built front ends. Temporary file errors identify the operation, path
+and errno. The driver retries name collisions only.
+
 ## Dependency files
 
 For a single compilation with either assembler, pass `-c -MMD` for
@@ -169,6 +178,43 @@ GNU mode runs the preprocessor for `.S` files and sends `.s` directly
 to the assembler. `-g` or `-gdwarf-2` requests DWARF2 debug information.
 The default assembler path accepts these flags only for `-S` output.
 
+## Shared libraries with GNU Binutils
+
+Use the live GCC and Binutils packages with a matched SrvrOS image.
+For a single-disk source checkout under `/out`, start in a writable
+project directory. These commands build the two linked libraries, a
+second copy of the client with no provider on its link line, and a
+static test executable.
+
+```sh
+export PATH=/out/local/bin:/fat/bin:/
+gcc -fuse-ld=bfd -shared -o add.so /out/os/tools/test_dlfcn_module.c
+gcc -fuse-ld=bfd -fPIC -c -o client.o /out/os/tools/test_dlfcn_client.c
+gcc -fuse-ld=bfd -shared -o client.so client.o add.so
+gcc -fuse-ld=bfd -shared -o plugin.so client.o
+/fat/bin/cc -o check /out/os/tools/test_dlfcn_guest.c
+./check "$PWD/add.so" "$PWD/client.so" "$PWD/plugin.so"
+```
+
+Expect `DLFCN_IMPORTS_OK` and `DLFCN_SMOKE_OK`. Opening `client.so`
+loads the provider in the same directory. Opening `plugin.so` requires
+an explicit `RTLD_GLOBAL` provider. Only use trusted modules and
+directories. See the SrvrOS `docs/native-modules.md` contract for
+the supported relocations, symbol visibility and handle lifetimes.
+
+The driver uses the output basename as SONAME and requests a SysV
+hash, immediate binding, RELRO, 4 KiB pages and a non-executable
+stack. It omits startup objects and implicit runtime libraries.
+`-shared` implies `-fPIC` for sources compiled in the same command.
+Use `-fPIC` on separate compilations. Pass explicit sibling `.so`
+files and a simple output basename. Dynamic executable startup,
+host symbol lookup, constructors and TLS in modules are unavailable.
+
+The GNU library example was checked on Linux with the adapted GCC
+4.2.4 front end, Binutils 2.24 and the SrvrOS loader using Linux
+mapping calls. These checks cover the host tools and loader only.
+The command sequence above is the guest test procedure.
+
 ## Supported subset
 
 * One source per `-E`, `-S` or `-c` call. Link multiple C or C++ sources,
@@ -190,7 +236,7 @@ The default assembler path accepts these flags only for `-S` output.
   support, exceptions and RTTI are outside this subset. Use
   `-nostdinc++ -nostdlib++` with suitable separate include and library
   arguments when supplying an independent C++ runtime.
-* No PCH, dynamic linking, GCC specs, multilib, GCC bootstrap comparison
+* No PCH, dynamically linked executables, GCC specs, multilib, GCC bootstrap comparison
   or full libgcc runtime. Unwind data and optional alignment,
   weak symbol and section merging features are restricted. Some assembler
   directives, SSE instructions, compiler helper calls and C++ static
@@ -276,3 +322,40 @@ requires Linux-hosted `gcc/cc1`, `gcc/cc1plus`, `bin/gas`, `bin/gld`,
 `bin/addr2line`, the staged GCC headers, `gcc/app.ld`, target
 `gcc/support.o` and matching SDK `include/` and `lib/`. This mode checks
 the target ELF layout and source lines without executing SrvrOS binaries.
+
+## Live source installation
+
+Use the matched SrvrOS source volume and a fresh volatile build volume.
+After the portkit bootstrap, run `srvrports install gcc`. The prerequisite
+build supplies a new Python interpreter, SQLite and zlib. The driver
+checks both GCC archives and the pinned x86-64 generated source tables.
+The live unpacker selects the core, C++ and generated files. [live.py](live.py)
+uses the new interpreter to configure the headers, adapt the GCC sources
+and write the same small compiler batches as the offline build. TinyCC
+compiles and links both front ends. The smoke script links two C translation
+units and exercises a C++ template and a vector before installation.
+
+The drivers go to `/out/local/bin`. The compiler programs go to
+`/out/local/libexec/gcc`. The support object, linker script and private
+headers go to `/out/local/lib/gcc`. The live
+drivers use the boot SDK and the optional GNU tools under `/out/local/bin`.
+Use `srvrports install ninja cmake` in one invocation when building both
+C++ tools. They share a single GCC and uClibc++ build. Start a new boot
+before repeating a large compiler build to recover volatile space.
+
+The target tables in [x86-64.tar.xz](x86-64.tar.xz) are generated sources.
+The live recipe uses that pinned input as the offline SDK does. It does
+not regenerate the machine descriptions with a fresh GNU configure run.
+
+Run these commands from SrvrOS to check the manifests, compare staged
+trees byte for byte and optionally cross-link the front ends. Supply a
+host build of the portkit unpacker and the archive-capable cross driver.
+
+```sh
+python3 -B ports/srvros/gcc/generate_live.py --check
+python3 -B ports/srvros/gcc/test_live.py UNPACK --cc CC
+```
+
+The December 23 Linux comparison and cross-link passed for the live
+source selections. Look for `GCC_LIVE_OK` in a guest build and run
+`srvrports check gcc` and the compiler probes again after reboot.

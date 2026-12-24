@@ -1,0 +1,44 @@
+--- a/main.c
++++ b/main.c
+@@ -133 +133,23 @@
+-static int got_intr = 0;
++static volatile sig_atomic_t got_intr = 0;
++
++/* Generated files can report an error at the final buffered write or close. */
++static void
++close_output(FILE **stream, const char *name, int *status)
++{
++    FILE *use = *stream;
++    int write_failed;
++    int close_failed;
++
++    if (use == NULL)
++	return;
++
++    *stream = NULL;
++    write_failed = !got_intr && ferror(use);
++    close_failed = fclose(use) == EOF;
++    if (!got_intr && (write_failed || close_failed))
++    {
++	fprintf(stderr, "%s: f - cannot write \"%s\"\n", myname, name);
++	if (*status == EXIT_SUCCESS)
++	    *status = EXIT_FAILURE;
++    }
++}
+@@ -139 +161 @@
+-    DO_CLOSE(output_file);
++    close_output(&output_file, output_file_name, &k);
+@@ -141 +163 @@
+-	DO_CLOSE(externs_file);
++	close_output(&externs_file, externs_file_name, &k);
+@@ -143 +165 @@
+-	DO_CLOSE(code_file);
++	close_output(&code_file, code_file_name, &k);
+@@ -146,2 +168,2 @@
+-    DO_CLOSE(defines_file);
+-    DO_CLOSE(graph_file);
++    close_output(&defines_file, defines_file_name, &k);
++    close_output(&graph_file, graph_file_name, &k);
+@@ -150 +172 @@
+-    DO_CLOSE(verbose_file);
++    close_output(&verbose_file, verbose_file_name, &k);

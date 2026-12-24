@@ -55,3 +55,13 @@ Build the developer compiler first to get the allocator needed by Byacc
 for this grammar. In SrvrOS under QEMU, the Byacc and Awk guest tests
 ran in order. Parser generation reported the expected conflicts, then
 the resulting Awk printed `42` and the script reported `DEVKIT_AWK_OK`.
+
+## Live source package
+
+Run `srvrports install awk` on a live checkout with the pinned
+`upstream/awk` submodule present. The [catalog](../portkit/PORT.md)
+checks the source and license files and builds Byacc first. The guest
+applies the C locale and signal adaptations in `srvros.patch`,
+generates the parser and procedure table locally, and tests record
+counting, arithmetic and case conversion. Expect `AWK_LIVE_OK`.
+After reboot, `/out/local/bin/awk 'BEGIN {print 6*7}'` should print 42.

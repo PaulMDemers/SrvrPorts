@@ -52,3 +52,14 @@ regex allocation fix, the SrvrOS development disk run `gen2/test2`
 generated the parser without regex diagnostics, compiled it and printed
 `BISON_SMOKE_OK` and `DEVKIT_BISON_OK`. The combined calculator and its
 invalid input case are covered by the host fixture.
+
+## Live source package
+
+Run `srvrports install bison` with the live package manager. The recipe
+builds M4 from the matched release in a sibling directory. It extracts
+the files selected by `live.files`, adapts the getopt templates and
+uses the same scanner, parser and gnulib sources as the offline build.
+It generates, compiles and executes the grammar from `smoke.y`. Expect
+`BISON_SMOKE_OK`. The live binary uses `/out/local/bin/m4` and C
+skeletons in `/out/local/share/bison` by default. The [catalog](../portkit/PORT.md)
+tracks each installed skeleton in the Bison receipt.

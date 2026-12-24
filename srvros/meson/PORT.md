@@ -44,3 +44,37 @@ Run `python3 ports/srvros/meson/test_host.py /path/to/samu` from the
 SrvrOS root to repeat the host test. It rejects compiler flags outside
 the SDK's subset, checks a no-op build and verifies that editing
 `message.h` or `message.c` rebuilds the program without recompiling `main.c`.
+
+## Live package
+
+Use `srvrports install meson` after the native package bootstrap.
+The recipe builds Python, its SQLite and zlib prerequisites, and Samurai.
+It configures the two-file C demo with the live TinyCC, checks for a
+header dependency in Samurai's log, builds again and runs the executable.
+The installed launcher uses `/out/local/bin/python3 -B -S` and
+`/out/local/share/meson/meson.py`. It defaults to `/fat/bin/cc` and
+`/out/local/bin/samu` unless the caller supplies `CC` or `NINJA`.
+
+In a fresh live session with the source volume mounted at `/out`, run
+
+```sh
+export PATH=/out/local/bin:/fat/bin:/
+cd /build
+meson setup /out/ports/srvros/meson/demo out
+samu -C out
+./out/hello
+```
+
+Expect `MESON_SMOKE_OK`. Use a new output directory for each setup.
+Run `srvrports check meson` with the matching package driver after reboot.
+
+From the matched SrvrOS checkout on Linux, run
+`python3 -B ports/srvros/meson/generate_live.py` to check the selected
+archive members and install paths. Pass `--write` to regenerate both
+lists after a deliberate source update. Run
+`python3 -B ports/srvros/meson/test_live.py /path/to/host-unpack` with a
+host build of the portkit unpacker. It runs the native package driver
+against a private prefix, builds the dependency graph and checks installed
+files, the Python debugger, the C demo and rejection of an edited file.
+The compiler, shell, math and threading libraries in this check are Linux
+tools. The in-guest build exercises the live compiler and runtime.

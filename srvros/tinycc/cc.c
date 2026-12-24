@@ -131,7 +131,7 @@ static int write_deps(TCCState *s, const char *object, const char *output, const
 static int compile(int argc, char **argv, TCCState *s) {
     const char *output = NULL;
     const char *depfile = NULL, *target = NULL;
-    int deps = 0, quote = 1, shared = 0, force_static = 0;
+    int deps = 0, quote = 1, shared = 0, force_static = 0, has_dso = 0;
     const char *dirs[32];
     int ndirs = 0;
     int object = 0, count = 0, partial = 0, nostdlib = 0;
@@ -192,10 +192,14 @@ static int compile(int argc, char **argv, TCCState *s) {
             tcc_define_symbol(s, arg + 2, value ? value : "1");
         } else {
             const char *ext = strrchr(arg, '.');
-            if (*arg == '-' || !ext || (strcmp(ext, ".c") && strcmp(ext, ".S") && strcmp(ext, ".s") && strcmp(ext, ".o") && strcmp(ext, ".a"))) return 2;
+            if (*arg == '-' || !ext) return 2;
+            if (!strcmp(ext, ".so")) has_dso = 1;
+            else if (strcmp(ext, ".c") && strcmp(ext, ".S") && strcmp(ext, ".s") &&
+                     strcmp(ext, ".o") && strcmp(ext, ".a")) return 2;
             argv[1 + count++] = arg;
         }
     }
+    if (has_dso && !shared) return 2;
     if (!count || !output || !*output || (object && (count != 1 || partial))) return 2;
     if ((deps && !object) || (!deps && (depfile || target))) return 2;
     char depname[512];
@@ -293,6 +297,6 @@ int main(int argc, char **argv) {
     if (!s) return 1;
     int status = compile(argc, argv, s);
     tcc_delete(s);
-    if (status == 2) fputs("usage: cc [-c [-MD|-MMD [-MF file] [-MT target|-MQ target]]|-r|-shared] [-nostdlib] [-mno-sse] [-Idir] [-Ldir] [-Dname[=value]] -o output input.c [more.c file.S file.o file.a -lname ...]\n", stderr);
+    if (status == 2) fputs("usage: cc [-c [-MD|-MMD [-MF file] [-MT target|-MQ target]]|-r|-shared] [-nostdlib] [-mno-sse] [-Idir] [-Ldir] [-Dname[=value]] -o output input.c [more.c file.S file.o file.a -lname (-shared only: file.so) ...]\n", stderr);
     return status;
 }

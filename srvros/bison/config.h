@@ -36,10 +36,15 @@
 #define PACKAGE_STRING "GNU Bison 3.0.5"
 #define PACKAGE_BUGREPORT "bug-bison@gnu.org"
 #define PACKAGE_URL "https://www.gnu.org/software/bison/"
+#ifdef SRVRPORTS
+#define M4 "/out/local/bin/m4"
+#define PKGDATADIR "/out/local/share/bison"
+#else
 #define M4 "/devkit/sdk/m4/m4"
+#define PKGDATADIR "/devkit/sdk/bison/data"
+#endif
 #define M4_GNU_OPTION "--gnu"
 #define LOCALEDIR "/fat/share/locale"
-#define PKGDATADIR "/devkit/sdk/bison/data"
 #define HAVE_CLOCK_T 1
 #define PACKAGE_COPYRIGHT_YEAR 2018
 #define fopen_safer fopen
