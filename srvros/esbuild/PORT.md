@@ -85,3 +85,11 @@ arbitrary cgo calls, socket servers and general Go cross-compilation are
 outside the profile. Unsupported syscall numbers return ENOSYS. Recheck
 the assembler call sites, TLS layout, syscall structures and version
 handshake before changing any pin.
+
+The [process overlay](spawn.go.in) implements the three-stream path
+of Go's `os/exec` for TypeScript's installer and content mapper host.
+Go still resolves the command, builds the environment, opens pipes and
+manages cancellation. The private SDK call uses `posix_spawn` with child
+directory and descriptor actions. The wait adapter returns POSIX status
+without resource accounting. Extra descriptors, permutations of standard
+streams and Linux-specific process attributes are unsupported.
