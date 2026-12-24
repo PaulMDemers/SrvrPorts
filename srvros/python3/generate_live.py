@@ -37,8 +37,16 @@ def manifests(root):
             old = archive.extractfile(member).read()
             new = (root / inputs[key]).read_bytes()
             if old != new:
-                edits.extend(difflib.unified_diff(old.decode().splitlines(True), new.decode().splitlines(True),
-                                                  "a/" + key, "b/" + key, n=0))
+                # Anchor insertions to a real line for older patch commands
+                # that put zero-length ranges one line early.
+                before = old.decode().splitlines(True)
+                after = new.decode().splitlines(True)
+                diff = list(difflib.unified_diff(before, after, "a/" + key, "b/" + key, n=0))
+                if key == "Modules/mathmodule.c":
+                    i = before.index('#include "_math.h"\n')
+                    pos = diff.index(f"@@ -{i+1},0 +{i+2} @@\n")
+                    diff[pos:pos+1] = [f"@@ -{i+1} +{i+1},2 @@\n", " " + before[i]]
+                edits.extend(diff)
     if found != set(inputs):
         raise ValueError(sorted(set(inputs) - found))
     return {

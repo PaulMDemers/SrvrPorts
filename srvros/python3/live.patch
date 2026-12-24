@@ -81,7 +81,8 @@
 +
 --- a/Modules/mathmodule.c
 +++ b/Modules/mathmodule.c
-@@ -59,0 +60 @@
+@@ -59 +59,2 @@
+ #include "_math.h"
 +#include "hyperbolic.h"
 @@ -1232 +1233 @@
 -FUNC1(cosh, cosh, 1,
