@@ -1,0 +1,7 @@
+{
+  "name": "market",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": { "semver": "file:semver.tgz" },
+  "workspaces": ["packages/*"]
+}

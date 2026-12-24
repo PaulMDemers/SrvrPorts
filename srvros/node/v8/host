@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    cc) shift; exec clang-21 "$@" -O0 -g0 -Wno-unknown-warning-option -Wno-nullability-completeness ;;
+    cxx) shift; exec clang++-21 "$@" -O0 -g0 -Wno-unknown-warning-option -Wno-nullability-completeness ;;
+    link) shift; exec clang++-21 --ld-path="$(command -v ld.lld-21)" "$@" ;;
+esac
+exit 2

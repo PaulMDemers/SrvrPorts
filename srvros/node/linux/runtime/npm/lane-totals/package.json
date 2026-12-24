@@ -1,0 +1,9 @@
+{
+  "name": "lane-totals",
+  "version": "1.0.0",
+  "private": true,
+  "main": "totals.node",
+  "scripts": {
+    "install": "echo $npm_lifecycle_event > installed.txt"
+  }
+}

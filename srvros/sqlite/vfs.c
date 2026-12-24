@@ -8,6 +8,13 @@
 
 #include "sqlite3.h"
 
+#if SQLITE_THREADSAFE
+#include <pthread.h>
+/* Separate connections can enter xOpen and xClose on different threads.
+ * Serialize ownership changes, lock transitions and index lifetime. */
+static pthread_mutex_t ownership = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
 #include <sys/random.h>
 #include <time.h>
 
@@ -18,10 +25,40 @@ struct srv_sqlite_file {
     int fd;
     int delete_on_close;
     int lock_level;
+#ifdef SRVROS_SQLITE_MULTI
+    struct database *db;
+    struct srv_sqlite_file *next;
+    unsigned shared, exclusive;
+    int mapped;
+    unsigned char *view;
+    sqlite3_int64 limit, view_size, peak_view, fetches;
+    unsigned pins;
+#else
     int main_db;
+#endif
     char path[SQLITEDEMO_PATH_MAX];
 };
 
+#ifndef SRVROS_SQLITE_MULTI
+static int srv_sqlite_file_lock(struct srv_sqlite_file *srv_file,
+    short type,
+    off_t start,
+    off_t length) {
+    struct flock lock;
+    lock.l_type = type;
+    lock.l_whence = SEEK_SET;
+    lock.l_start = start;
+    lock.l_len = length;
+    lock.l_pid = 0;
+    return fcntl(srv_file->fd, F_SETLK, &lock) == 0 ? SQLITE_OK : SQLITE_BUSY;
+}
+
+#endif
+
+#ifdef SRVROS_SQLITE_MULTI
+#include "fetch.h"
+#include "multi.h"
+#else
 /* The shell must not close any descriptor for the locked inode: POSIX
  * record locks are process-owned and any such close releases them. */
 #define SHELL_FILES_MAX 32
@@ -164,9 +201,18 @@ int srv_shell_fclose(FILE *f) {
     return fclose(f);
 }
 
+#endif
+
 static int srv_sqlite_close(sqlite3_file *file) {
+#if SQLITE_THREADSAFE
+    pthread_mutex_lock(&ownership);
+#endif
     struct srv_sqlite_file *srv_file = (struct srv_sqlite_file *)file;
     int rc = SQLITE_OK;
+#ifdef SRVROS_SQLITE_MULTI
+    rc = release_view(srv_file);
+    if (srv_file->db) detach_main(srv_file);
+#endif
     if (srv_file->fd >= 0) {
         if (close(srv_file->fd) != 0) rc = SQLITE_IOERR_CLOSE;
         srv_file->fd = -1;
@@ -174,7 +220,12 @@ static int srv_sqlite_close(sqlite3_file *file) {
     if (srv_file->delete_on_close && srv_file->path[0] != '\0') {
         if (unlink(srv_file->path) != 0 && errno != ENOENT) rc = SQLITE_IOERR_DELETE;
     }
+#ifndef SRVROS_SQLITE_MULTI
     if (srv_file->main_db) { active_main = 0; shell_release_deferred(); }
+#endif
+#if SQLITE_THREADSAFE
+    pthread_mutex_unlock(&ownership);
+#endif
     return rc;
 }
 
@@ -212,6 +263,9 @@ static int srv_sqlite_write(sqlite3_file *file, const void *buffer, int amount, 
 
 static int srv_sqlite_truncate(sqlite3_file *file, sqlite3_int64 size) {
     struct srv_sqlite_file *srv_file = (struct srv_sqlite_file *)file;
+#ifdef SRVROS_SQLITE_MULTI
+    if (size < srv_file->view_size && release_view(srv_file)) return SQLITE_IOERR_TRUNCATE;
+#endif
     return ftruncate(srv_file->fd, (off_t)size) == 0 ? SQLITE_OK : SQLITE_IOERR_TRUNCATE;
 }
 
@@ -231,19 +285,7 @@ static int srv_sqlite_file_size(sqlite3_file *file, sqlite3_int64 *size) {
     return SQLITE_OK;
 }
 
-static int srv_sqlite_file_lock(struct srv_sqlite_file *srv_file,
-    short type,
-    off_t start,
-    off_t length) {
-    struct flock lock;
-    lock.l_type = type;
-    lock.l_whence = SEEK_SET;
-    lock.l_start = start;
-    lock.l_len = length;
-    lock.l_pid = 0;
-    return fcntl(srv_file->fd, F_SETLK, &lock) == 0 ? SQLITE_OK : SQLITE_BUSY;
-}
-
+#ifndef SRVROS_SQLITE_MULTI
 /* The main database holds a write lock for its entire lifetime. SQLite's
  * lock transitions are logical only; never release the underlying lock early. */
 static int srv_sqlite_lock(sqlite3_file *file, int lock) {
@@ -262,10 +304,30 @@ static int srv_sqlite_check_reserved_lock(sqlite3_file *file, int *reserved) {
     return SQLITE_OK;
 }
 
+#endif
+
 static int srv_sqlite_file_control(sqlite3_file *file, int op, void *arg) {
     (void)file;
     (void)op;
     (void)arg;
+#ifdef SRVROS_SQLITE_MULTI
+    struct srv_sqlite_file *f = (struct srv_sqlite_file *)file;
+    if (op == SQLITE_FCNTL_MMAP_SIZE) {
+        sqlite3_int64 *n = arg, old = f->limit;
+        if (*n >= 0) f->limit = *n > 0x7fff0000 ? 0x7fff0000 : *n;
+        *n = old;
+        if (!f->pins && f->limit < f->view_size) return release_view(f);
+        return SQLITE_OK;
+    }
+    /* Expose actual successful fetches separately from the requested limit. */
+    if (op == SQLITE_FCNTL_PRAGMA) {
+        char **a = arg;
+        if (!sqlite3_stricmp(a[1], "srvros_mmap") && !a[2]) {
+            a[0] = sqlite3_mprintf("%lld %lld", f->peak_view, f->fetches);
+            return a[0] ? SQLITE_OK : SQLITE_NOMEM;
+        }
+    }
+#endif
     return SQLITE_NOTFOUND;
 }
 
@@ -280,7 +342,11 @@ static int srv_sqlite_device_characteristics(sqlite3_file *file) {
 }
 
 static const sqlite3_io_methods srv_sqlite_io = {
+#ifdef SRVROS_SQLITE_MULTI
+    3,
+#else
     1,
+#endif
     srv_sqlite_close,
     srv_sqlite_read,
     srv_sqlite_write,
@@ -293,23 +359,34 @@ static const sqlite3_io_methods srv_sqlite_io = {
     srv_sqlite_file_control,
     srv_sqlite_sector_size,
     srv_sqlite_device_characteristics,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0
+#ifdef SRVROS_SQLITE_MULTI
+    shm_map, shm_lock, shm_barrier, shm_unmap,
+    fetch_page, unfetch_page
+#else
+    0, 0, 0, 0, 0, 0
+#endif
 };
 
-static int srv_sqlite_open(sqlite3_vfs *vfs, const char *name,
+static int srv_sqlite_open_locked(sqlite3_vfs *vfs, const char *name,
     sqlite3_file *file, int flags, int *out_flags) {
     struct srv_sqlite_file *f = (struct srv_sqlite_file *)file;
     int fd = -1, open_flags, is_main = (flags & SQLITE_OPEN_MAIN_DB) != 0;
+#ifndef SRVROS_SQLITE_MULTI
     int defer_slot = -1;
+#endif
     char temp[SQLITEDEMO_PATH_MAX];
     (void)vfs;
     memset(f, 0, sizeof(*f));
     f->fd = -1;
+#ifdef SRVROS_SQLITE_MULTI
+    if (is_main && (!name || (flags & SQLITE_OPEN_DELETEONCLOSE))) return SQLITE_CANTOPEN;
+    if (name) {
+        if (strlen(name) >= sizeof(f->path)) return SQLITE_CANTOPEN;
+        int rc = find_handle(f, name, flags);
+        if (rc != SQLITE_OK) return rc;
+        fd = f->fd;
+    }
+#else
     if (is_main && active_main) return SQLITE_CANTOPEN;
     if (!is_main && active_main) {
         for (int i = 0; i < SHELL_FILES_MAX; ++i) if (!deferred_fds[i]) { defer_slot = i; break; }
@@ -321,6 +398,7 @@ static int srv_sqlite_open(sqlite3_vfs *vfs, const char *name,
             ((is_main && shell_has_inode(&st)) || (!is_main && active_main && same_inode(&st, &main_stat))))
             return SQLITE_CANTOPEN;
     }
+#endif
     if (!name) {
         unsigned char random[16];
         for (int attempt = 0; attempt < 32; ++attempt) {
@@ -335,15 +413,25 @@ static int srv_sqlite_open(sqlite3_vfs *vfs, const char *name,
         if (fd < 0) return SQLITE_CANTOPEN;
         name = temp;
         f->delete_on_close = 1;
-    } else {
+    } else if (fd < 0) {
         if (strlen(name) >= sizeof(f->path)) return SQLITE_CANTOPEN;
         open_flags = (is_main || (flags & SQLITE_OPEN_READWRITE)) ? O_RDWR : O_RDONLY;
         if (flags & SQLITE_OPEN_CREATE) open_flags |= O_CREAT;
         if (flags & SQLITE_OPEN_EXCLUSIVE) open_flags |= O_EXCL;
-        fd = open(name, open_flags, 0666);
+        fd = open(name, open_flags | O_CLOEXEC, 0666);
         if (fd < 0) return SQLITE_CANTOPEN;
         f->delete_on_close = (flags & SQLITE_OPEN_DELETEONCLOSE) != 0;
     }
+#ifdef SRVROS_SQLITE_MULTI
+    f->fd = fd;
+    if (is_main) {
+        int rc = attach_main(f);
+        if (rc != SQLITE_OK) {
+            close(fd);
+            return rc;
+        }
+    }
+#else
     if (defer_slot >= 0) {
         struct stat st;
         if (fstat(fd, &st) != 0 || same_inode(&st, &main_stat)) {
@@ -372,10 +460,23 @@ static int srv_sqlite_open(sqlite3_vfs *vfs, const char *name,
         active_main = 1;
         f->main_db = 1;
     }
+#endif
     memcpy(f->path, name, strlen(name) + 1);
     if (out_flags) *out_flags = flags;
     f->base.pMethods = &srv_sqlite_io;
     return SQLITE_OK;
+}
+
+static int srv_sqlite_open(sqlite3_vfs *vfs, const char *name,
+    sqlite3_file *file, int flags, int *out_flags) {
+#if SQLITE_THREADSAFE
+    pthread_mutex_lock(&ownership);
+#endif
+    int rc = srv_sqlite_open_locked(vfs, name, file, flags, out_flags);
+#if SQLITE_THREADSAFE
+    pthread_mutex_unlock(&ownership);
+#endif
+    return rc;
 }
 
 static int srv_sqlite_delete(sqlite3_vfs *vfs, const char *path, int sync_dir) {

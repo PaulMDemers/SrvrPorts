@@ -1,0 +1,111 @@
+--- a/absl/base/config.h
++++ b/absl/base/config.h
+@@ -372,6 +372,8 @@
+ // POSIX.1-2001.
+ #ifdef ABSL_HAVE_MMAP
+ #error ABSL_HAVE_MMAP cannot be directly set
++#elif defined(__SRVROS__)
++#define ABSL_HAVE_MMAP 1
+ #elif defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__) ||    \
+     defined(_AIX) || defined(__ros__) || defined(__native_client__) ||       \
+     defined(__asmjs__) || defined(__EMSCRIPTEN__) || defined(__Fuchsia__) || \
+@@ -434,6 +436,8 @@
+ // function as standardized in POSIX.1-2001.
+ #ifdef ABSL_HAVE_ALARM
+ #error ABSL_HAVE_ALARM cannot be directly set
++#elif defined(__SRVROS__)
++// No alarm(2).
+ #elif defined(__GOOGLE_GRTE_VERSION__)
+ // feature tests for Google's GRTE
+ #define ABSL_HAVE_ALARM 1
+--- a/absl/base/internal/sysinfo.cc
++++ b/absl/base/internal/sysinfo.cc
+@@ -456,6 +456,10 @@
+ 
+ pid_t GetTID() { return static_cast<pid_t>(_lwp_self()); }
+ 
++#elif defined(__SRVROS__)
++
++pid_t GetTID() { return reinterpret_cast<pid_t>(pthread_self()); }
++
+ #elif defined(__native_client__)
+ 
+ pid_t GetTID() {
+--- a/absl/debugging/internal/elf_mem_image.h
++++ b/absl/debugging/internal/elf_mem_image.h
+@@ -32,7 +32,7 @@
+ #error ABSL_HAVE_ELF_MEM_IMAGE cannot be directly set
+ #endif
+ 
+-#if defined(__ELF__) && !defined(__OpenBSD__) && !defined(__QNX__) && \
++#if defined(__ELF__) && !defined(__SRVROS__) && !defined(__OpenBSD__) && !defined(__QNX__) && \
+     !defined(__native_client__) && !defined(__asmjs__) &&             \
+     !defined(__wasm__) && !defined(__HAIKU__) && !defined(__sun) &&   \
+     !defined(__VXWORKS__) && !defined(__hexagon__) && !defined(__XTENSA__)
+--- a/absl/debugging/internal/stack_consumption.h
++++ b/absl/debugging/internal/stack_consumption.h
+@@ -24,7 +24,7 @@
+ // Use this feature test macro to detect its availability.
+ #ifdef ABSL_INTERNAL_HAVE_DEBUGGING_STACK_CONSUMPTION
+ #error ABSL_INTERNAL_HAVE_DEBUGGING_STACK_CONSUMPTION cannot be set directly
+-#elif !defined(__APPLE__) && !defined(_WIN32) && !defined(__Fuchsia__) && \
++#elif !defined(__SRVROS__) && !defined(__APPLE__) && !defined(_WIN32) && !defined(__Fuchsia__) && \
+     (defined(__i386__) || defined(__x86_64__) || defined(__ppc__) || \
+      defined(__aarch64__) || defined(__riscv))
+ #define ABSL_INTERNAL_HAVE_DEBUGGING_STACK_CONSUMPTION 1
+--- a/absl/debugging/failure_signal_handler.cc
++++ b/absl/debugging/failure_signal_handler.cc
+@@ -61,7 +61,7 @@
+ // Apple macOS has sigaltstack, but using it makes backtrace() unusable.
+ #if !(defined(TARGET_OS_OSX) && TARGET_OS_OSX) &&     \
+     !(defined(TARGET_OS_WATCH) && TARGET_OS_WATCH) && \
+-    !(defined(TARGET_OS_TV) && TARGET_OS_TV) && !defined(__QNX__)
++    !(defined(TARGET_OS_TV) && TARGET_OS_TV) && !defined(__QNX__) && !defined(__SRVROS__)
+ #define ABSL_HAVE_SIGALTSTACK
+ #endif
+ #endif
+@@ -115,7 +115,7 @@
+     {SIGFPE, "SIGFPE", FSD_PREVIOUS_INIT},
+     {SIGABRT, "SIGABRT", FSD_PREVIOUS_INIT},
+     {SIGTERM, "SIGTERM", FSD_PREVIOUS_INIT},
+-#ifndef _WIN32
++#if defined(SIGBUS) && defined(SIGTRAP)
+     {SIGBUS, "SIGBUS", FSD_PREVIOUS_INIT},
+     {SIGTRAP, "SIGTRAP", FSD_PREVIOUS_INIT},
+ #endif
+@@ -235,7 +235,9 @@
+   act.sa_flags |= SA_SIGINFO;
+   // SA_NODEFER is required to handle SIGABRT from
+   // ImmediateAbortSignalHandler().
++#ifdef SA_NODEFER
+   act.sa_flags |= SA_NODEFER;
++#endif
+   if (fsh_options.use_alternate_stack) {
+     act.sa_flags |= MaybeSetupAlternateStack();
+   }
+--- a/absl/time/internal/cctz/src/time_zone_format.cc
++++ b/absl/time/internal/cctz/src/time_zone_format.cc
+@@ -13,7 +13,7 @@
+ //   limitations under the License.
+ 
+ #if !defined(HAS_STRPTIME)
+-#if !defined(_MSC_VER) && !defined(__MINGW32__) && !defined(__VXWORKS__)
++#if !defined(__SRVROS__) && !defined(_MSC_VER) && !defined(__MINGW32__) && !defined(__VXWORKS__)
+ #define HAS_STRPTIME 1  // Assume everyone else has strptime().
+ #endif
+ #endif
+--- a/absl/time/internal/cctz/src/time_zone_libc.cc
++++ b/absl/time/internal/cctz/src/time_zone_libc.cc
+@@ -40,7 +40,11 @@
+ 
+ namespace {
+ 
+-#if defined(_WIN32) || defined(_WIN64)
++#if defined(__SRVROS__)
++// SrvrOS localtime_r currently uses UTC.
++long tm_gmtoff(const std::tm&) { return 0; }
++const char* tm_zone(const std::tm&) { return "UTC"; }
++#elif defined(_WIN32) || defined(_WIN64)
+ // Uses the globals: '_timezone', '_dstbias' and '_tzname'.
+ auto tm_gmtoff(const std::tm& tm) -> decltype(_timezone + _dstbias) {
+   const bool is_dst = tm.tm_isdst > 0;

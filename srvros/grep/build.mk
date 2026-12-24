@@ -20,6 +20,10 @@ $(GGREP_DIR)/.prepared: $(GGREP_PORT)/prepare.py $(GGREP_UPSTREAM)
 	$(PYTHON) $(GGREP_PORT)/prepare.py ports/upstream/grep $(GGREP_DIR)
 	touch $@
 
+# Existing compiler depfiles name staged C files. Wait for a refreshed
+# source tree before Make checks those prerequisites in a parallel rebuild.
+$(GGREP_CORE_OBJ:.o=.c) $(GGREP_LIB_OBJ:.o=.c): | $(GGREP_DIR)/.prepared ;
+
 $(GGREP_CORE_OBJ): $(GGREP_DIR)/src/%.o: $(GGREP_DIR)/.prepared $(GGREP_HEADERS) $(USER_SYSROOT_HEADERS) $(ZIG)
 	$(CC) $(GGREP_FLAGS) -MMD -MP -c $(GGREP_DIR)/src/$*.c -o $@
 

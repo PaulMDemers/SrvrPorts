@@ -1,0 +1,668 @@
+--- a/deps/cares-srvros/src/lib/ares_private.h
++++ b/deps/cares-srvros/src/lib/ares_private.h
+@@ -100,6 +100,11 @@
+ #  define PATH_RESOLV_CONF ""
+ #  define PATH_HOSTS       "InetDBase:Hosts"
+ 
++#elif defined(__SRVROS__)
++
++#  define PATH_RESOLV_CONF "/fat/etc/resolv.conf"
++#  define PATH_HOSTS       "/fat/etc/hosts"
++
+ #elif defined(__HAIKU__)
+ 
+ #  define PATH_RESOLV_CONF "/system/settings/network/resolv.conf"
+--- a/deps/cares-srvros/src/lib/ares_socket.c
++++ b/deps/cares-srvros/src/lib/ares_socket.c
+@@ -68,28 +68,40 @@
+ #endif
+     case EINPROGRESS:
+       return ARES_CONN_ERR_WOULDBLOCK;
++#ifdef ENETDOWN
+     case ENETDOWN:
+       return ARES_CONN_ERR_NETDOWN;
++#endif
++#ifdef ENETUNREACH
+     case ENETUNREACH:
+       return ARES_CONN_ERR_NETUNREACH;
++#endif
++#ifdef ECONNABORTED
+     case ECONNABORTED:
+       return ARES_CONN_ERR_CONNABORTED;
++#endif
+     case ECONNRESET:
+       return ARES_CONN_ERR_CONNRESET;
+     case ECONNREFUSED:
+       return ARES_CONN_ERR_CONNREFUSED;
+     case ETIMEDOUT:
+       return ARES_CONN_ERR_CONNTIMEDOUT;
++#ifdef EHOSTDOWN
+     case EHOSTDOWN:
+       return ARES_CONN_ERR_HOSTDOWN;
++#endif
++#ifdef EHOSTUNREACH
+     case EHOSTUNREACH:
+       return ARES_CONN_ERR_HOSTUNREACH;
++#endif
+     case EINTR:
+       return ARES_CONN_ERR_INTERRUPT;
+     case EAFNOSUPPORT:
+       return ARES_CONN_ERR_AFNOSUPPORT;
++#ifdef EADDRNOTAVAIL
+     case EADDRNOTAVAIL:
+       return ARES_CONN_ERR_BADADDR;
++#endif
+     default:
+       break;
+   }
+--- a/deps/cares-srvros/src/lib/ares_sortaddrinfo.c
++++ b/deps/cares-srvros/src/lib/ares_sortaddrinfo.c
+@@ -51,6 +51,15 @@
+ #include <assert.h>
+ #include <limits.h>
+ 
++#ifndef IN6_IS_ADDR_V4COMPAT
++static int IN6_IS_ADDR_V4COMPAT(const struct in6_addr *addr)
++{
++  static const unsigned char zeros[12] = {0};
++  return memcmp(addr, zeros, 12) == 0 && !IN6_IS_ADDR_UNSPECIFIED(addr) &&
++         !IN6_IS_ADDR_LOOPBACK(addr);
++}
++#endif
++
+ struct addrinfo_sort_elem {
+   struct ares_addrinfo_node *ai;
+   ares_bool_t                has_src_addr;
+--- a/deps/uv-srvros/include/uv/unix.h
++++ b/deps/uv-srvros/include/uv/unix.h
+@@ -62,7 +62,7 @@
+       defined(__OpenBSD__)         || \
+       defined(__NetBSD__)
+ # include "uv/bsd.h"
+-#elif defined(__CYGWIN__) || \
++#elif defined(__SRVROS__) || defined(__CYGWIN__) || \
+       defined(__MSYS__)   || \
+       defined(__HAIKU__)  || \
+       defined(__QNX__)    || \
+--- a/deps/uv-srvros/src/random.c
++++ b/deps/uv-srvros/src/random.c
+@@ -42,7 +42,7 @@
+     rc = uv__random_devurandom(buf, buflen);
+ #elif defined(__NetBSD__)
+   rc = uv__random_sysctl(buf, buflen);
+-#elif defined(__FreeBSD__) || defined(__linux__)
++#elif defined(__FreeBSD__) || defined(__linux__) || defined(__SRVROS__)
+   rc = uv__random_getrandom(buf, buflen);
+   if (rc == UV_ENOSYS)
+     rc = uv__random_devurandom(buf, buflen);
+--- a/deps/uv-srvros/src/unix/core.c
++++ b/deps/uv-srvros/src/unix/core.c
+@@ -19,6 +19,7 @@
+  */
+ 
+ #include "uv.h"
++#include <sched.h>
+ #include "internal.h"
+ #include "strtok.h"
+ 
+@@ -1023,6 +1024,7 @@
+     w->events = 0;
+ 
+     if (w == loop->watchers[w->fd]) {
++      uv__platform_invalidate_fd(loop, w->fd);
+       assert(loop->nfds > 0);
+       loop->watchers[w->fd] = NULL;
+       loop->nfds--;
+@@ -1527,6 +1529,11 @@
+ 
+   *envitems = NULL;
+   *count = 0;
++
++  /* SrvrOS permits calloc(0, size) to return NULL. Monitor launches
++   * normally have an empty environment, which is a successful query. */
++  if (environ == NULL || environ[0] == NULL)
++    return 0;
+ 
+   for (i = 0; environ[i] != NULL; i++);
+ 
+--- a/deps/uv-srvros/src/unix/fs.c
++++ b/deps/uv-srvros/src/unix/fs.c
+@@ -77,7 +77,7 @@
+       defined(__MVS__)    || \
+       defined(__NetBSD__) || \
+       defined(__HAIKU__)  || \
+-      defined(__QNX__)
++      defined(__QNX__) || defined(__SRVROS__)
+ # include <sys/statvfs.h>
+ #else
+ # include <sys/statfs.h>
+@@ -212,7 +212,7 @@
+     || defined(__OpenBSD__)                                                   \
+     || defined(__linux__)                                                     \
+     || defined(__sun)                                                         \
+-    || defined(__QNX__)
++    || defined(__QNX__) || defined(__SRVROS__)
+ static struct timespec uv__fs_to_timespec(double time) {
+   struct timespec ts;
+ 
+@@ -243,7 +243,7 @@
+     || defined(__OpenBSD__)                                                   \
+     || defined(__linux__)                                                     \
+     || defined(__sun)                                                         \
+-    || defined(__QNX__)
++    || defined(__QNX__) || defined(__SRVROS__)
+   struct timespec ts[2];
+   ts[0] = uv__fs_to_timespec(req->atime);
+   ts[1] = uv__fs_to_timespec(req->mtime);
+@@ -678,7 +678,7 @@
+     defined(__MVS__)    || \
+     defined(__NetBSD__) || \
+     defined(__HAIKU__)  || \
+-    defined(__QNX__)
++    defined(__QNX__) || defined(__SRVROS__)
+   struct statvfs buf;
+ 
+   if (0 != statvfs(req->path, &buf))
+@@ -700,7 +700,7 @@
+     defined(__OpenBSD__)  || \
+     defined(__NetBSD__)   || \
+     defined(__HAIKU__)    || \
+-    defined(__QNX__)
++    defined(__QNX__) || defined(__SRVROS__)
+   stat_fs->f_type = 0;  /* f_type is not supported. */
+ #else
+   stat_fs->f_type = buf.f_type;
+@@ -1148,7 +1148,7 @@
+     || defined(__OpenBSD__)                                                   \
+     || defined(__linux__)                                                     \
+     || defined(__sun)                                                         \
+-    || defined(__QNX__)
++    || defined(__QNX__) || defined(__SRVROS__)
+   struct timespec ts[2];
+   ts[0] = uv__fs_to_timespec(req->atime);
+   ts[1] = uv__fs_to_timespec(req->mtime);
+--- a/deps/uv-srvros/src/unix/process.c
++++ b/deps/uv-srvros/src/unix/process.c
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include "uv.h"
++#include <grp.h>
+ #include "internal.h"
+ 
+ #include <stdio.h>
+@@ -829,11 +830,17 @@
+   sigfillset(&signewset);
+   sigdelset(&signewset, SIGKILL);
+   sigdelset(&signewset, SIGSTOP);
++#ifndef __SRVROS__
+   sigdelset(&signewset, SIGTRAP);
++#endif
+   sigdelset(&signewset, SIGSEGV);
++#ifndef __SRVROS__
+   sigdelset(&signewset, SIGBUS);
++#endif
+   sigdelset(&signewset, SIGILL);
++#ifndef __SRVROS__
+   sigdelset(&signewset, SIGSYS);
++#endif
+   sigdelset(&signewset, SIGABRT);
+   if (pthread_sigmask(SIG_BLOCK, &signewset, &sigoldset) != 0)
+     abort();
+@@ -1015,12 +1022,17 @@
+       goto error;
+   }
+ 
+-#ifdef UV_USE_SIGCHLD
++#if defined(UV_USE_SIGCHLD) && !defined(__SRVROS__)
+   uv_signal_start(&loop->child_watcher, uv__chld, SIGCHLD);
+ #endif
+ 
+   /* Spawn the child */
++#ifdef __SRVROS__
++  extern int uv__srvros_spawn(const uv_process_options_t*, int, int (*)[2], pid_t*);
++  exec_errorno = uv__srvros_spawn(options, stdio_count, pipes, &pid);
++#else
+   exec_errorno = uv__spawn_and_init_child(loop, options, stdio_count, pipes, &pid);
++#endif
+ 
+ #if 0
+   /* This runs into a nodejs issue (it expects initialized streams, even if the
+--- a/deps/uv-srvros/src/unix/random-getrandom.c
++++ b/deps/uv-srvros/src/unix/random-getrandom.c
+@@ -22,7 +22,11 @@
+ #include "uv.h"
+ #include "internal.h"
+ 
+-#ifdef __linux__
++#ifdef __SRVROS__
++#include <sys/random.h>
++#define uv__getrandom(buf, len, flags) getrandom(buf, len, GRND_RANDOM)
++#define uv__random_getrandom_init() 0
++#elif defined(__linux__)
+ 
+ #define uv__random_getrandom_init() 0
+ 
+--- a/deps/uv-srvros/src/unix/stream.c
++++ b/deps/uv-srvros/src/unix/stream.c
+@@ -647,6 +647,16 @@
+     if (stream->flags & UV_HANDLE_CLOSING)
+       /* The user destroyed the stream before we got to do the shutdown. */
+       err = UV_ECANCELED;
++    else if (stream->type == UV_NAMED_PIPE &&
++             !(stream->flags & UV_HANDLE_READABLE) &&
++             stream->io_watcher.fd > STDERR_FILENO) {
++      /* Child stdin uses a write-only handle on a kernel pipe pair.
++       * POLLOUT is stopped and writes are drained. Close the writer to
++       * deliver EOF, since socket shutdown is for network descriptors. */
++      err = uv__close(stream->io_watcher.fd);
++      stream->io_watcher.fd = -1;
++      stream->flags |= UV_HANDLE_SHUT;
++    }
+     else if (shutdown(uv__stream_fd(stream), SHUT_WR))
+       err = UV__ERR(errno);
+     else /* Success. */
+@@ -816,7 +826,7 @@
+   if (n >= 0)
+     return n;
+ 
+-  if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS)
++  if (errno == EAGAIN || errno == EWOULDBLOCK || UV__ERR(errno) == UV_ENOBUFS)
+     return UV_EAGAIN;
+ 
+ #ifdef __APPLE__
+--- a/deps/uv-srvros/src/unix/tty.c
++++ b/deps/uv-srvros/src/unix/tty.c
+@@ -79,6 +79,7 @@
+   return 0;
+ }
+ 
++#ifndef __SRVROS__
+ static int uv__tty_is_slave(const int fd) {
+   int result;
+ #if defined(__linux__) || defined(__FreeBSD__)
+@@ -132,6 +133,7 @@
+ #endif
+   return result;
+ }
++#endif
+ 
+ int uv_tty_init(uv_loop_t* loop, uv_tty_t* tty, int fd, int unused) {
+   uv_handle_type type;
+@@ -140,7 +142,9 @@
+   int r;
+   int saved_flags;
+   int mode;
++#ifndef __SRVROS__
+   char path[256];
++#endif
+   (void)unused; /* deprecated parameter is no longer needed */
+ 
+   /* File descriptors that refer to files cannot be monitored with epoll.
+@@ -179,9 +183,11 @@
+      * master/slave pair (Linux). Therefore check if the fd points to a
+      * slave device.
+      */
++#ifndef __SRVROS__
+     if (uv__tty_is_slave(fd) && ttyname_r(fd, path, sizeof(path)) == 0)
+       r = uv__open_cloexec(path, mode | O_NOCTTY);
+     else
++#endif
+       r = -1;
+ 
+     if (r < 0) {
+@@ -319,10 +325,16 @@
+     case UV_TTY_MODE_NORMAL:
+       break;
+     case UV_TTY_MODE_RAW:
++#ifdef __SRVROS__
++      tmp.c_iflag &= ~ICRNL;
++      tmp.c_oflag |= ONLCR;
++      tmp.c_lflag &= ~(ECHO | ICANON | ISIG);
++#else
+       tmp.c_iflag &= ~(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+       tmp.c_oflag |= (ONLCR);
+       tmp.c_cflag |= (CS8);
+       tmp.c_lflag &= ~(ECHO | ICANON | IEXTEN | ISIG);
++#endif
+       tmp.c_cc[VMIN] = 1;
+       tmp.c_cc[VTIME] = 0;
+       break;
+--- a/deps/uv-srvros/src/unix/udp.c
++++ b/deps/uv-srvros/src/unix/udp.c
+@@ -843,7 +843,7 @@
+     !defined(__ANDROID__) &&                                        \
+     !defined(__DragonFly__) &&                                      \
+     !defined(__GNU__) &&                                            \
+-    !defined(QNX_IOPKT)
++    !defined(QNX_IOPKT) && !defined(__SRVROS__)
+ static int uv__udp_set_source_membership4(uv_udp_t* handle,
+                                           const struct sockaddr_in* multicast_addr,
+                                           const char* interface_addr,
+@@ -1055,7 +1055,7 @@
+     !defined(__ANDROID__) &&                                        \
+     !defined(__DragonFly__) &&                                      \
+     !defined(__GNU__) &&                                          \
+-    !defined(QNX_IOPKT)
++    !defined(QNX_IOPKT) && !defined(__SRVROS__)
+   int err;
+   union uv__sockaddr mcast_addr;
+   union uv__sockaddr src_addr;
+@@ -1233,6 +1233,9 @@
+ }
+ 
+ int uv_udp_set_multicast_interface(uv_udp_t* handle, const char* interface_addr) {
++#ifdef __SRVROS__
++  return UV_ENOSYS;
++#else
+   struct sockaddr_storage addr_st;
+   struct sockaddr_in* addr4;
+   struct sockaddr_in6* addr6;
+@@ -1279,6 +1282,7 @@
+   }
+ 
+   return 0;
++#endif
+ }
+ 
+ int uv_udp_getpeername(const uv_udp_t* handle,
+@@ -1384,7 +1388,7 @@
+ 
+   if (r < 0) {
+     r = UV__ERR(errno);
+-    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS)
++    if (errno == EAGAIN || errno == EWOULDBLOCK || UV__ERR(errno) == UV_ENOBUFS)
+       r = UV_EAGAIN;
+     return r;
+   }
+@@ -1451,7 +1455,7 @@
+ 
+   if (r < 0) {
+     r = UV__ERR(errno);
+-    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS)
++    if (errno == EAGAIN || errno == EWOULDBLOCK || UV__ERR(errno) == UV_ENOBUFS)
+       r = UV_EAGAIN;
+   }
+ 
+--- a/deps/openssl-srvros/config/archs/linux-x86_64/no-asm/include/crypto/dso_conf.h
++++ b/deps/openssl-srvros/config/archs/linux-x86_64/no-asm/include/crypto/dso_conf.h
+@@ -16,8 +16,7 @@
+ #pragma once
+ 
+ /* clang-format off */
+-# define DSO_DLFCN
+-# define HAVE_DLFCN_H
++# define DSO_NONE
+ /* clang-format on */
+ /* clang-format off */
+ # define DSO_EXTENSION ".so"
+--- a/deps/openssl-srvros/openssl/crypto/bio/bio_addr.c
++++ b/deps/openssl-srvros/openssl/crypto/bio/bio_addr.c
+@@ -33,7 +33,9 @@
+ #include "internal/thread_once.h"
+ 
+ CRYPTO_RWLOCK *bio_lookup_lock;
++#ifndef AI_PASSIVE
+ static CRYPTO_ONCE bio_lookup_init = CRYPTO_ONCE_STATIC_INIT;
++#endif
+ 
+ /*
+  * Throughout this file and bio_local.h, the existence of the macro
+@@ -273,8 +275,7 @@
+             *hostname = OPENSSL_strdup(host);
+         if (service != NULL)
+             *service = OPENSSL_strdup(serv);
+-    } else {
+-#endif
++#else
+         if (hostname != NULL)
+             *hostname = OPENSSL_strdup(inet_ntoa(ap->s_in.sin_addr));
+         if (service != NULL) {
+@@ -282,6 +283,7 @@
+             BIO_snprintf(serv, sizeof(serv), "%d", ntohs(ap->s_in.sin_port));
+             *service = OPENSSL_strdup(serv);
+         }
++#endif
+     }
+ 
+     if ((hostname != NULL && *hostname == NULL)
+@@ -642,11 +644,13 @@
+     return 1;
+ }
+ 
++#ifndef AI_PASSIVE
+ DEFINE_RUN_ONCE_STATIC(do_bio_lookup_init)
+ {
+     bio_lookup_lock = CRYPTO_THREAD_lock_new();
+     return bio_lookup_lock != NULL;
+ }
++#endif
+ 
+ int BIO_lookup(const char *host, const char *service,
+     enum BIO_lookup_type lookup_type,
+@@ -768,8 +772,7 @@
+                 gai_strerror(old_ret ? old_ret : gai_ret));
+             break;
+         }
+-    } else {
+-#endif
++#else
+         const struct hostent *he;
+ /*
+  * Because struct hostent is defined for 32-bit pointers only with
+@@ -962,6 +965,7 @@
+         }
+     err:
+         CRYPTO_THREAD_unlock(bio_lookup_lock);
++#endif
+     }
+ 
+     return ret;
+--- a/deps/openssl-srvros/openssl/crypto/bio/bio_sock.c
++++ b/deps/openssl-srvros/openssl/crypto/bio/bio_sock.c
+@@ -118,7 +118,7 @@
+         return j;
+ }
+ 
+-#ifndef OPENSSL_NO_DEPRECATED_1_1_0
++#if !defined(OPENSSL_NO_DEPRECATED_1_1_0) && !defined(__SRVROS__)
+ struct hostent *BIO_gethostbyname(const char *name)
+ {
+     /*
+--- a/deps/openssl-srvros/openssl/providers/implementations/rands/seeding/rand_unix.c
++++ b/deps/openssl-srvros/openssl/providers/implementations/rands/seeding/rand_unix.c
+@@ -202,7 +202,10 @@
+ #error "Seeding uses urandom but DEVRANDOM is not configured"
+ #endif
+ 
+-#if defined(OPENSSL_RAND_SEED_OS)
++#if defined(__SRVROS__) && defined(OPENSSL_RAND_SEED_OS)
++#include <sys/random.h>
++#define OPENSSL_RAND_SEED_GETRANDOM
++#elif defined(OPENSSL_RAND_SEED_OS)
+ #if !defined(DEVRANDOM)
+ #error "OS seeding requires DEVRANDOM to be configured"
+ #endif
+@@ -329,6 +332,10 @@
+  */
+ static ssize_t syscall_random(void *buf, size_t buflen)
+ {
++#if defined(__SRVROS__)
++    /* Refuse best-effort bytes when the kernel has no entropy source. */
++    return getrandom(buf, buflen, GRND_RANDOM);
++#else
+     /*
+      * Note: 'buflen' equals the size of the buffer which is used by the
+      * get_entropy() callback of the RAND_DRBG. It is roughly bounded by
+@@ -401,6 +408,7 @@
+ #else
+     errno = ENOSYS;
+     return -1;
++#endif
+ #endif
+ }
+ #endif /* defined(OPENSSL_RAND_SEED_GETRANDOM) */
+--- a/deps/ncrypto-srvros/ncrypto.cc
++++ b/deps/ncrypto-srvros/ncrypto.cc
+@@ -526,6 +526,11 @@
+ 
+ bool CSPRNG(void* buffer, size_t length) {
+   auto buf = reinterpret_cast<unsigned char*>(buffer);
++#ifdef __SRVROS__
++  // With OpenSSL 3, RAND_poll() may report success while the kernel still
++  // has no entropy. Let the caller handle failure instead of spinning.
++  return RAND_status() == 1 && RAND_bytes_ex(nullptr, buf, length, 0) == 1;
++#else
+   do {
+     if (1 == RAND_status()) {
+ #if OPENSSL_VERSION_MAJOR >= 3
+@@ -558,6 +563,7 @@
+   } while (1 == RAND_poll());
+ 
+   return false;
++#endif
+ }
+ 
+ int NoPasswordCallback(char* buf, int size, int rwflag, void* u) {
+--- a/deps/uvwasi-srvros/src/uvwasi.c
++++ b/deps/uvwasi-srvros/src/uvwasi.c
+@@ -932,6 +932,7 @@
+   if ((flags & UVWASI_FDFLAG_APPEND) == UVWASI_FDFLAG_APPEND)
+     mapped_flags |= O_APPEND;
+ 
++#ifdef O_SYNC
+   if ((flags & UVWASI_FDFLAG_DSYNC) == UVWASI_FDFLAG_DSYNC)
+ #ifdef O_DSYNC
+     mapped_flags |= O_DSYNC;
+@@ -939,9 +940,16 @@
+     mapped_flags |= O_SYNC;
+ #endif /* O_DSYNC */
+ 
++#else
++  if (flags & (UVWASI_FDFLAG_DSYNC | UVWASI_FDFLAG_RSYNC | UVWASI_FDFLAG_SYNC)) {
++    uv_mutex_unlock(&wrap->mutex);
++    return UVWASI_ENOTSUP;
++  }
++#endif
+   if ((flags & UVWASI_FDFLAG_NONBLOCK) == UVWASI_FDFLAG_NONBLOCK)
+     mapped_flags |= O_NONBLOCK;
+ 
++#ifdef O_SYNC
+   if ((flags & UVWASI_FDFLAG_RSYNC) == UVWASI_FDFLAG_RSYNC)
+ #ifdef O_RSYNC
+     mapped_flags |= O_RSYNC;
+@@ -951,6 +959,7 @@
+ 
+   if ((flags & UVWASI_FDFLAG_SYNC) == UVWASI_FDFLAG_SYNC)
+     mapped_flags |= O_SYNC;
++#endif
+ 
+   r = fcntl(wrap->fd, F_SETFL, mapped_flags);
+   if (r < 0)
+--- a/src-srvros/node.cc
++++ b/src-srvros/node.cc
+@@ -1221,7 +1221,13 @@
+     }
+ 
+     // Ensure CSPRNG is properly seeded.
+-    CHECK(ncrypto::CSPRNG(nullptr, 0));
++    if (!ncrypto::CSPRNG(nullptr, 0)) {
++      result->exit_code_ = ExitCode::kGenericUserError;
++      result->early_return_ = true;
++      result->errors_.emplace_back("OpenSSL could not seed the random generator\n" +
++                                   GetOpenSSLErrorString());
++      return result;
++    }
+ 
+     V8::SetEntropySource([](unsigned char* buffer, size_t length) {
+       // V8 falls back to very weak entropy when this function fails
+--- a/deps/sqlite-srvros/sqlite3.c
++++ b/deps/sqlite-srvros/sqlite3.c
+@@ -18398,5 +18398,5 @@
+ #if SQLITE_THREADSAFE && !defined(SQLITE_MUTEX_NOOP)
+-#  if SQLITE_OS_UNIX
++#  if SQLITE_OS_UNIX || defined(__SRVROS__)
+ #    define SQLITE_MUTEX_PTHREADS
+ #  elif SQLITE_OS_WIN
+ #    define SQLITE_MUTEX_W32
+--- a/src-srvros/node_sqlite.cc
++++ b/src-srvros/node_sqlite.cc
+@@ -1211,7 +1211,10 @@
+             "The \"options.allowExtension\" argument must be a boolean.");
+         return;
+       }
+-      allow_load_extension = allow_extension_v.As<Boolean>()->Value();
++      if (allow_extension_v.As<Boolean>()->Value()) {
++        THROW_ERR_LOAD_SQLITE_EXTENSION(env, "SQLite extensions are disabled on SrvrOS");
++        return;
++      }
+     }
+ 
+     Local<Value> timeout_v;
+@@ -2400,39 +2403,8 @@
+ }
+ 
+ void DatabaseSync::LoadExtension(const FunctionCallbackInfo<Value>& args) {
+-  DatabaseSync* db;
+-  ASSIGN_OR_RETURN_UNWRAP(&db, args.This());
+-  Environment* env = Environment::GetCurrent(args);
+-  THROW_AND_RETURN_ON_BAD_STATE(
+-      env, db->connection_ == nullptr, "database is not open");
+-  THROW_AND_RETURN_ON_BAD_STATE(
+-      env, !db->allow_load_extension_, "extension loading is not allowed");
+-  THROW_AND_RETURN_ON_BAD_STATE(
+-      env, !db->enable_load_extension_, "extension loading is not allowed");
+-
+-  if (!args[0]->IsString()) {
+-    THROW_ERR_INVALID_ARG_TYPE(env->isolate(),
+-                               "The \"path\" argument must be a string.");
+-    return;
+-  }
+-
+-  auto isolate = env->isolate();
+-
+-  BufferValue path(isolate, args[0]);
+-  BufferValue entryPoint(isolate, args[1]);
+-  CHECK_NOT_NULL(*path);
+-  ToNamespacedPath(env, &path);
+-  if (*entryPoint == nullptr) {
+-    ToNamespacedPath(env, &entryPoint);
+-  }
+-  THROW_IF_INSUFFICIENT_PERMISSIONS(
+-      env, permission::PermissionScope::kFileSystemRead, path.ToStringView());
+-  char* errmsg = nullptr;
+-  const int r =
+-      sqlite3_load_extension(db->connection_, *path, *entryPoint, &errmsg);
+-  if (r != SQLITE_OK) {
+-    isolate->ThrowException(ERR_LOAD_SQLITE_EXTENSION(isolate, errmsg));
+-  }
++  THROW_ERR_LOAD_SQLITE_EXTENSION(Environment::GetCurrent(args),
++                                  "SQLite extensions are disabled on SrvrOS");
+ }
+ 
+ void DatabaseSync::SetAuthorizer(const FunctionCallbackInfo<Value>& args) {
+--- a/src-srvros/api/environment.cc
++++ b/src-srvros/api/environment.cc
+@@ -213,10 +213,18 @@
+       uv_get_total_memory();
+   if (total_memory > 0 &&
+       params->constraints.max_old_generation_size_in_bytes() == 0) {
+-    // V8 defaults to 700MB or 1.4GB on 32 and 64 bit platforms respectively.
+-    // This default is based on browser use-cases. Tell V8 to configure the
+-    // heap based on the actual physical memory.
+-    params->constraints.ConfigureDefaults(total_memory, 0);
++    // This guest has no swap. Size each isolate at startup, accounting
++    // for the resident executable, npm parent and other live processes.
++    // Leave room in the 1.5 GiB mmap window for native allocations,
++    // generated code, WebAssembly reservations and worker stacks.
++    constexpr uint64_t mmap_window = 1536ULL << 20;
++    const uint64_t free_memory = uv_get_available_memory();
++    const uint64_t usable = std::min(
++        mmap_window, free_memory ? std::min(total_memory, free_memory) : total_memory);
++    // V8 uses this size for its page-aligned code reservation too.
++    constexpr uint64_t mib = 1ULL << 20;
++    const uint64_t budget = std::max<uint64_t>(16, usable / (3 * mib)) * mib;
++    params->constraints.ConfigureDefaultsFromHeapSize(0, budget);
+   }
+   params->embedder_wrapper_object_index = BaseObject::InternalFields::kSlot;
+   params->embedder_wrapper_type_index = std::numeric_limits<int>::max();

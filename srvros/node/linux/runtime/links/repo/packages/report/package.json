@@ -1,0 +1,18 @@
+{
+  "name": "@market/report",
+  "version": "1.0.0",
+  "dependencies": { "@market/price": "1.0.0" },
+  "bin": {
+    "market-report": "report.js",
+    "market-prepare": "prepare.js"
+  },
+  "scripts": {
+    "postinstall": "market-prepare",
+    "prereport": "semver -i patch 1.2.3 > ../../version.txt",
+    "report": "market-report",
+    "postreport": "./confirm.sh",
+    "prepublish-check": "./reject.sh",
+    "publish-check": "echo ran > ../../unexpected.txt",
+    "postpublish-check": "echo ran > ../../unexpected.txt"
+  }
+}

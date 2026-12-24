@@ -1,4 +1,6 @@
 #include <atomic>
+#include <limits.h>
+#include <unistd.h>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -62,12 +64,14 @@ static void worker() {
 extern "C" int main(int argc, char **argv) {
     puts("cxxthreads: start");
     if (argc > 1 && strcmp(argv[1], "exhaust") == 0) {
-        std::thread threads[9];
-        for (int i=0;i<8;i++) threads[i]=std::thread([] { ++starts; for (;;) std::this_thread::yield(); });
-        await_starts(8);
-        puts("cxxthreads: capacity=8; next construction must abort");
+        constexpr int capacity = PTHREAD_THREADS_MAX - 1;
+        if (sysconf(_SC_THREAD_THREADS_MAX) != capacity + 1) abort();
+        std::thread threads[capacity + 1];
+        for (int i=0;i<capacity;i++) threads[i]=std::thread([] { ++starts; for (;;) std::this_thread::yield(); });
+        await_starts(capacity);
+        printf("cxxthreads: capacity=%d; next construction must abort\n", capacity);
         fflush(stdout);
-        threads[8]=std::thread([] {});
+        threads[capacity]=std::thread([] {});
         puts("EXHAUSTION_UNEXPECTED_SUCCESS"); abort();
     }
     if (__cxa_atexit(final_one, nullptr, &dso_a) ||

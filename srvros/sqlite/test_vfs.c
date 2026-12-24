@@ -18,6 +18,44 @@ int sqlite3_vfs_register(sqlite3_vfs *vfs, int makeDefault) {
     (void)vfs; (void)makeDefault; return SQLITE_OK;
 }
 
+#if SQLITE_THREADSAFE
+struct candidate {
+    struct srv_sqlite_file file;
+    const char *path;
+    int rc;
+};
+
+static void *try_open(void *arg) {
+    struct candidate *c = arg;
+    c->rc = srv_sqlite_open(&srv_sqlite_vfs, c->path, &c->file.base,
+                            SQLITE_OPEN_MAIN_DB | SQLITE_OPEN_READWRITE, NULL);
+    return NULL;
+}
+
+static void check_ownership(const char *path) {
+    enum { COUNT = 8 };
+    pthread_t threads[COUNT];
+    struct candidate candidates[COUNT];
+    struct candidate *owner = NULL;
+    for (int i = 0; i < COUNT; i++) {
+        candidates[i].path = path;
+        assert(pthread_create(&threads[i], NULL, try_open, &candidates[i]) == 0);
+    }
+    /* Leave the winning handle open until every contender has returned.
+     * POSIX file locks alone cannot exclude threads of the same process. */
+    for (int i = 0; i < COUNT; i++) {
+        assert(pthread_join(threads[i], NULL) == 0);
+        if (candidates[i].rc == SQLITE_OK) {
+            assert(!owner);
+            owner = &candidates[i];
+        } else {
+            assert(candidates[i].rc == SQLITE_CANTOPEN);
+        }
+    }
+    assert(owner && srv_sqlite_close(&owner->file.base) == SQLITE_OK);
+}
+#endif
+
 int main(void) {
     char dir[] = "/tmp/srvsqlite-test-XXXXXX", path[512], cwd[512], resolved[512];
     struct srv_sqlite_file db, duplicate;
@@ -85,6 +123,9 @@ int main(void) {
     assert(f);
     assert(srv_sqlite_open(&srv_sqlite_vfs, path, &db.base, flags, NULL) != SQLITE_OK);
     assert(srv_shell_fclose(f) == 0);
+#if SQLITE_THREADSAFE
+    check_ownership(path);
+#endif
     assert(unlink("alias.db") == 0);
     assert(unlink(path) == 0 && chdir("/") == 0 && rmdir(dir) == 0);
     return 0;

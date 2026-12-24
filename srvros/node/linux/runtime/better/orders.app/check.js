@@ -1,0 +1,20 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const Database = require('better-sqlite3')
+const db = new Database(':memory:')
+assert.equal(require('better-sqlite3/package.json').version, '13.2.0')
+const binding = require.resolve('better-sqlite3/package.json').replace(/package\.json$/, 'build/Release/better_sqlite3.node')
+assert.ok(require.cache[binding])
+assert.equal(db.prepare('SELECT sqlite_version()').pluck().get(), '3.53.0')
+db.function('add_cent', { deterministic: true, safeIntegers: true }, cents => cents + 1n)
+const query = db.prepare('SELECT add_cent(?)').pluck().safeIntegers()
+assert.equal(query.get(9007199254740992n), 9007199254740993n)
+// The addon initializes distinct native type tags in its C++ constructor.
+const iterator = db.prepare('SELECT 1').iterate()
+assert.throws(() => query.get.call(iterator), TypeError)
+iterator.return()
+assert.throws(() => db.loadExtension('example'), /unavailable on SrvrOS/)
+assert.throws(() => new Database(5, { journalFd: 6 }), /not supported on SrvrOS/)
+db.close()
+console.log('better-sqlite3 working')

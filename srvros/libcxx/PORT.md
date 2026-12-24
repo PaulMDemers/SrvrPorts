@@ -1,8 +1,30 @@
-# Experimental threaded libc++ slice
+# SrvrOS C++ SDK
+
+Use `make -j2 srvros-cxx-sdk` and `make -j2 test-cxx-sdk` from the matched
+SrvrOS root on x86-64 Linux. [sdk.mk](sdk.mk) builds selected LLVM libc++,
+libc++abi and libunwind sources from Zig 0.15.2 under Apache-2.0 with LLVM exception.
+The target consumes the existing [pthread configuration](config.h) and adds
+a shared ABI namespace, RTTI, localization headers, regex and filesystem support.
+It uses the upstream stream-based filesystem implementation. C++20
+clients default to exceptions. Static and startup-linked executables
+own the unwind runtime and [C++ exports](exports.c). PIC libraries
+built with `cxx-shared.rsp` share the application's ABI state.
+Use `make -j2 test-cxx-dynamic DL_FLAGS=--kvm` for cross-image unwinding,
+dynamic TLS and library finalization. Run the static probes through [checks.mk](checks.mk)
+and see the [SDK guide](https://github.com/PaulMDemers/SrvrOS/blob/main/docs/cxx-sdk.md)
+for coverage and limits. The Node CLI and base container probe no longer
+use mock mutexes. The browser-only archives have a different ABI profile.
+
+## Historical browser experiments
+
+The following records the earlier recipes and their original runtime limits.
+The current SDK drains TLS before pthread keys, uses heap-backed C++ global
+finalizers and tests thread-exit notifications and promise readiness.
+
 
 Run `python3 ports/srvros/libcxx/build.py` after `make srvros-sysroot` and installing the pinned Zig 0.15.2 toolchain. It compiles the Zig-distributed upstream libc++ sources named in the script with the local config and links `build/browser-runtime/cxxthreads.elf` against the real SrvrOS pthread implementation. The reusable `libcxx-threaded.a` excludes the guest and OS runtime; the guest links it before the freshly rebuilt SDK archive. Each compilation and the link have logs and a hashed receipt under that directory. Upstream LLVM libc++ files carry the Apache-2.0 license with LLVM exception; see the headers in the pinned Zig distribution. No Node probe shims, guest execution, image build, exception unwinder, dynamic loader, or complete C++ standard library are provided by this recipe. The output is a narrow experiment, not a general ABI or WebKit port.
 
-`all` (also the default) checks contended mutex updates, condition-variable timeout and wake, call-once, concurrent local-static construction, guard abort/reacquire, DSO-filtered and recursive global finalization, LIFO thread destructors including registration during drain, and repeated worker creation; success emits `cxxthreads: ok`. `cxxthreads-tlsfirst.elf` is a separate fixture without C++ globals; it registers TLS before a global destructor and checks they run in that order. A main-thread TLS destructor emits `cxxthreads: main tls destructor` during normal exit. `exhaust` holds eight workers and prints `cxxthreads: capacity=8; next construction must abort` before attempting a ninth. In this no-exceptions build, creation failure reports a system error and calls abort; this is deliberately fatal and is not the standard recoverable `std::system_error` behavior. Run this case as a separate guest process. Readiness waits time out after 15 seconds; the VM harness must also impose a whole-process timeout.
+`all` (also the default) checks contended mutex updates, condition-variable timeout and wake, call-once, concurrent local-static construction, guard abort/reacquire, DSO-filtered and recursive global finalization, LIFO thread destructors including registration during drain, and repeated worker creation; success emits `cxxthreads: ok`. `cxxthreads-tlsfirst.elf` is a separate fixture without C++ globals; it registers TLS before a global destructor and checks they run in that order. A main-thread TLS destructor emits `cxxthreads: main tls destructor` during normal exit. `exhaust` holds 32 workers and prints `cxxthreads: capacity=32; next construction must abort` before attempting a 33rd worker. In this no-exceptions build, creation failure reports a system error and calls abort; this is deliberately fatal and is not the standard recoverable `std::system_error` behavior. Run this case as a separate guest process. Readiness waits time out after 15 seconds; the VM harness must also impose a whole-process timeout.
 
 Thread and condition-variable operations are upstream libc++ code forwarding to the existing pthread implementation. `future.cpp` is included for actual `thread.cpp` destructor dependencies; this does not establish a supported future API. `terminate.cc` and `fail_fast.cc` are separate archive objects: they supply `std::terminate` and the no-exceptions system-error fallback respectively. Both terminate; neither pretends an error succeeded. The separate objects let a consumer select the real `system_error.cpp` provider without a duplicate strong definition. All consumers must use this same libc++ configuration and cannot mix its thread ABI with the older no-thread Node probe configuration.
 

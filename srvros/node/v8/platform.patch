@@ -1,0 +1,148 @@
+--- a/deps/v8/include/v8config.h
++++ b/deps/v8/include/v8config.h
+@@ -118,6 +118,11 @@
+ # define V8_OS_POSIX 1
+ # define V8_OS_STRING "cygwin"
+ 
++#elif defined(__SRVROS__)
++# define V8_OS_SRVROS 1
++# define V8_OS_POSIX 1
++# define V8_OS_STRING "srvros"
++
+ #elif defined(__linux__)
+ # define V8_OS_LINUX 1
+ # define V8_OS_POSIX 1
+@@ -232,6 +237,10 @@
+ # define V8_TARGET_OS_IOS
+ #endif
+ 
++#ifdef V8_OS_SRVROS
++# define V8_TARGET_OS_SRVROS
++#endif
++
+ #ifdef V8_OS_LINUX
+ # define V8_TARGET_OS_LINUX
+ #endif
+@@ -252,6 +261,8 @@
+ # define V8_TARGET_OS_STRING "fuchsia"
+ #elif defined(V8_TARGET_OS_IOS)
+ # define V8_TARGET_OS_STRING "ios"
++#elif defined(V8_TARGET_OS_SRVROS)
++# define V8_TARGET_OS_STRING "srvros"
+ #elif defined(V8_TARGET_OS_LINUX)
+ # define V8_TARGET_OS_STRING "linux"
+ #elif defined(V8_TARGET_OS_MACOS)
+--- a/tools/v8_gypfiles/v8.gyp
++++ b/tools/v8_gypfiles/v8.gyp
+@@ -1153,7 +1153,7 @@
+             }],
+             ['v8_enable_webassembly==1', {
+               'conditions': [
+-                ['OS in "linux mac ios freebsd openharmony"', {
++                ['OS in "linux mac ios freebsd openharmony" or (OS=="srvros" and _toolset=="host")', {
+                   'sources': [
+                     '<(V8_ROOT)/src/trap-handler/handler-inside-posix.cc',
+                     '<(V8_ROOT)/src/trap-handler/handler-outside-posix.cc',
+@@ -1428,7 +1428,7 @@
+             '<(V8_ROOT)/src/base/platform/platform-posix.h',
+           ],
+           'conditions': [
+-            ['OS != "aix" and OS != "os400" and OS != "solaris"', {
++            ['OS != "aix" and OS != "os400" and OS != "solaris" and (OS != "srvros" or _toolset == "host")', {
+               'sources': [
+                 '<(V8_ROOT)/src/base/platform/platform-posix-time.cc',
+                 '<(V8_ROOT)/src/base/platform/platform-posix-time.h',
+@@ -1436,7 +1436,12 @@
+             }],
+           ],
+         }],
+-        ['OS=="linux" or OS=="openharmony" or OS=="srvros"', {
++        ['OS=="srvros" and _toolset=="target"', {
++          'sources': [
++            '<(V8_ROOT)/src/base/platform/platform-srvros.cc',
++          ],
++        }],
++        ['OS=="linux" or OS=="openharmony" or (OS=="srvros" and _toolset=="host")', {
+           'sources': [
+             '<(V8_ROOT)/src/base/debug/stack_trace_posix.cc',
+             '<(V8_ROOT)/src/base/platform/platform-linux.cc',
+@@ -1712,6 +1717,7 @@
+       'type': 'static_library',
+       'toolsets': ['host', 'target'],
+       'dependencies': [
++        'abseil.gyp:abseil',
+         'v8_libbase',
+       ],
+       'sources': [
+--- a/deps/v8/src/libsampler/sampler.cc
++++ b/deps/v8/src/libsampler/sampler.cc
+@@ -405,7 +405,7 @@
+ #elif V8_OS_ZOS
+   __mcontext_t_* mcontext = reinterpret_cast<__mcontext_t_*>(context);
+ #endif
+-#if V8_OS_LINUX
++#if V8_OS_LINUX || (V8_OS_SRVROS && V8_HOST_ARCH_X64)
+ #if V8_HOST_ARCH_IA32
+   state->pc = reinterpret_cast<void*>(mcontext.gregs[REG_EIP]);
+   state->sp = reinterpret_cast<void*>(mcontext.gregs[REG_ESP]);
+--- a/deps/v8/src/wasm/std-object-sizes.h
++++ b/deps/v8/src/wasm/std-object-sizes.h
+@@ -69,5 +69,5 @@
+ // a class guarded by it. Update the respective EstimateCurrentMemoryConsumption
+ // function accordingly, and then update the check's expected size.
+-#if V8_TARGET_ARCH_X64 && defined(__clang__) && V8_TARGET_OS_LINUX &&          \
++#if V8_TARGET_ARCH_X64 && defined(__clang__) && defined(V8_TARGET_OS_LINUX) && \
+     !V8_USE_ADDRESS_SANITIZER && !V8_USE_MEMORY_SANITIZER && defined(DEBUG) && \
+     V8_COMPRESS_POINTERS && !defined(V8_GC_MOLE) && defined(_LIBCPP_VERSION)
+--- a/deps/v8/src/wasm/wasm-objects.cc
++++ b/deps/v8/src/wasm/wasm-objects.cc
+@@ -3,5 +3,5 @@
+ // found in the LICENSE file.
+ 
+-#if V8_TARGET_OS_LINUX
++#if defined(V8_TARGET_OS_LINUX)
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+@@ -1330,5 +1330,5 @@
+ MaybeDirectHandle<WasmMemoryMapDescriptor>
+ WasmMemoryMapDescriptor::NewFromAnonymous(Isolate* isolate, size_t length) {
+-#if V8_TARGET_OS_LINUX
++#if defined(V8_TARGET_OS_LINUX)
+   CHECK(v8_flags.experimental_wasm_memory_control);
+   DirectHandle<JSFunction> descriptor_ctor(
+@@ -1372,5 +1372,5 @@
+ size_t WasmMemoryMapDescriptor::MapDescriptor(
+     DirectHandle<WasmMemoryObject> memory, size_t offset) {
+-#if V8_TARGET_OS_LINUX
++#if defined(V8_TARGET_OS_LINUX)
+   CHECK(v8_flags.experimental_wasm_memory_control);
+   if (memory->array_buffer()->is_shared()) {
+@@ -1418,5 +1418,5 @@
+ 
+ bool WasmMemoryMapDescriptor::UnmapDescriptor() {
+-#if V8_TARGET_OS_LINUX
++#if defined(V8_TARGET_OS_LINUX)
+   CHECK(v8_flags.experimental_wasm_memory_control);
+   DisallowGarbageCollection no_gc;
+--- a/deps/v8/src/objects/intl-objects.cc
++++ b/deps/v8/src/objects/intl-objects.cc
+@@ -1213,5 +1213,5 @@
+                               int string_length, int index) {
+   DCHECK_EQ(string.length(), string_length);
+-  return index >= string_length || isascii(string.Get(index));
++  return index >= string_length || IsAscii(string.Get(index));
+ }
+ 
+@@ -1238,10 +1238,10 @@
+     if (item_length == 0) {
+       // Empty string or a range.
+-      if (isascii(start)) return true;
++      if (IsAscii(start)) return true;
+     } else {
+       // A non-empty string.
+       bool all_ascii = true;
+       for (int j = 0; j < item_length; j++) {
+-        if (!isascii(buffer[j])) {
++        if (!IsAscii(buffer[j])) {
+           all_ascii = false;
+           break;

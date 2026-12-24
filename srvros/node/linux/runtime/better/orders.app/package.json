@@ -1,0 +1,9 @@
+{
+  "name": "srvros-orders",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "node-addon-api": "8.9.2"
+  }
+}

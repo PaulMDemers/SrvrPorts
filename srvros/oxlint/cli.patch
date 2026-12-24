@@ -1,0 +1,87 @@
+--- a/crates/oxc_linter/src/tsgolint.rs
++++ b/crates/oxc_linter/src/tsgolint.rs
+@@ -1,11 +1,14 @@
++#[path = "srvros_child.rs"]
++mod srvros_child;
++use srvros_child::Child;
++
+ use std::{
+     borrow::Cow,
+     collections::BTreeSet,
+-    ffi::OsStr,
+-    io::{ErrorKind, Read, Write, stderr},
++    ffi::{OsStr, OsString},
++    io::{ErrorKind, Read, Write},
+     iter, mem,
+     path::{Path, PathBuf},
+-    process::Child,
+     sync::{Arc, Mutex, mpsc},
+     thread::JoinHandle,
+     time::Duration,
+@@ -424,39 +427,35 @@
+
+ impl TsGoLintState {
+     /// Spawn the tsgolint process with the given input.
+-    fn spawn_tsgolint(&self, json_input: &Payload) -> Result<std::process::Child, String> {
+-        let mut cmd = std::process::Command::new(&self.executable_path);
+-        cmd.arg("headless")
+-            .stdin(std::process::Stdio::piped())
+-            .stdout(std::process::Stdio::piped())
+-            .stderr(stderr());
++    fn spawn_tsgolint(&self, json_input: &Payload) -> Result<Child, String> {
++        let mut args = vec![OsString::from("headless")];
+
+         if self.timings {
+-            cmd.args(["-debug", "timings"]);
++            args.extend([OsString::from("-debug"), OsString::from("timings")]);
+         }
+
+         if self.fix {
+-            cmd.arg("-fix");
++            args.push("-fix".into());
+         }
+
+         if self.fix_suggestions {
+-            cmd.arg("-fix-suggestions");
++            args.push("-fix-suggestions".into());
+         }
+
+         if let Ok(trace_file) = std::env::var("OXLINT_TSGOLINT_TRACE") {
+-            cmd.arg(format!("-trace={trace_file}"));
++            args.push(format!("-trace={trace_file}").into());
+         }
+         if let Ok(cpuprof_file) = std::env::var("OXLINT_TSGOLINT_CPU") {
+-            cmd.arg(format!("-cpuprof={cpuprof_file}"));
++            args.push(format!("-cpuprof={cpuprof_file}").into());
+         }
+         if let Ok(heap_file) = std::env::var("OXLINT_TSGOLINT_HEAP") {
+-            cmd.arg(format!("-heap={heap_file}"));
++            args.push(format!("-heap={heap_file}").into());
+         }
+         if let Ok(allocs_file) = std::env::var("OXLINT_TSGOLINT_ALLOCS") {
+-            cmd.arg(format!("-allocs={allocs_file}"));
+-        }
+-
+-        let mut child = match cmd.spawn() {
++            args.push(format!("-allocs={allocs_file}").into());
++        }
++
++        let mut child = match Child::spawn(&self.executable_path, &args) {
+             Ok(c) => c,
+             Err(e) => {
+                 return Err(format!(
+@@ -1050,12 +1049,12 @@
+
+ /// Iterator that streams messages from tsgolint stdout.
+ struct TsGoLintMessageStream {
+-    stdout: std::process::ChildStdout,
++    stdout: std::fs::File,
+     buffer: Vec<u8>,
+ }
+
+ impl TsGoLintMessageStream {
+-    fn new(stdout: std::process::ChildStdout) -> TsGoLintMessageStream {
++    fn new(stdout: std::fs::File) -> TsGoLintMessageStream {
+         TsGoLintMessageStream { stdout, buffer: Vec::with_capacity(8192) }
+     }
+ }
