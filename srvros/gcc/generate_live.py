@@ -1,26 +1,23 @@
 """Regenerate live member lists from verified GCC source releases."""
-from hashlib import sha256
 from pathlib import Path
 import sys
 import tarfile
 
 import guest
 import headers
+import native
 
 
 def manifests():
-    archive = guest.HERE / 'x86-64.tar.xz'
-    if sha256(archive.read_bytes()).hexdigest() != 'a08a454528e4ceb545581208fee6f956ae8e5ac56dc4749f3df8014b79e8f213':
-        raise ValueError('GCC generated source archive mismatch')
-    with tarfile.open(archive) as tar:
-        generated = {m.name: tar.extractfile(m).read() for m in tar}
-    wanted, includes, selected = guest.selection(guest.targets(generated))
-    yield 'generated.files', sorted(n for n in generated if n.endswith('.objects') or
-                                   (selected(Path(n)) and not Path(n).name.startswith('cs-')))
+    _, includes, selected = guest.selection(native.groups())
+    extra = set(native.inputs())
     for component, out in (('core', 'live.files'), ('g++', 'cxx.files')):
         with tarfile.open(guest.vendored(component), 'r:bz2') as tar:
             names = [Path(m.name).relative_to('gcc-4.2.4') for m in tar if m.isfile()]
-        yield out, sorted(str(p) for p in names if selected(p) or str(p) in includes)
+        yield out, sorted(str(p) for p in names if selected(p) or str(p) in includes or str(p) in extra)
+        extra.difference_update(map(str, names))
+    if extra:
+        raise ValueError('missing generator inputs ' + str(extra))
     std = set(headers.selection().values())
     std.update('include/' + n + '.h' for n in 'stdint locale time wchar string ctype inttypes'.split())
     products = [('build/gcc', 'bin/gcc'), ('build/g++', 'bin/g++'),

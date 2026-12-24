@@ -255,8 +255,8 @@ Compiler sources include GPLv3-or-later code. The selected libstdc++
 headers include the original GPLv2-or-later notices and special exception.
 Other files carry their respective licenses.
 
-`x86-64.tar.xz` is a generated source snapshot used instead of building
-GCC's configuration and machine-description generators in the guest.
+The offline SDK stager `guest.py` retains `x86-64.tar.xz` as a reference
+snapshot. The live package does not read it.
 It contains C, headers and three text lists of object names. The tarball
 has no compiled objects or host executables. `guest.py` checks its SHA-256.
 On Linux x86-64 with a C compiler, GNU make, standard GNU build utilities
@@ -323,39 +323,96 @@ requires Linux-hosted `gcc/cc1`, `gcc/cc1plus`, `bin/gas`, `bin/gld`,
 `gcc/support.o` and matching SDK `include/` and `lib/`. This mode checks
 the target ELF layout and source lines without executing SrvrOS binaries.
 
-## Live source installation
+## Native source bootstrap
 
-Use the matched SrvrOS source volume and a fresh volatile build volume.
-After the portkit bootstrap, run `srvrports install gcc`. The prerequisite
-build supplies a new Python interpreter, SQLite and zlib. The driver
-checks both GCC archives and the pinned x86-64 generated source tables.
-The live unpacker selects the core, C++ and generated files. [live.py](live.py)
-uses the new interpreter to configure the headers, adapt the GCC sources
-and write the same small compiler batches as the offline build. TinyCC
-compiles and links both front ends. The smoke script links two C translation
-units and exercises a C++ template and a vector before installation.
+On the matched single-volume checkout, start in a fresh SrvrOS shell.
 
-The drivers go to `/out/local/bin`. The compiler programs go to
-`/out/local/libexec/gcc`. The support object, linker script and private
-headers go to `/out/local/lib/gcc`. The live
-drivers use the boot SDK and the optional GNU tools under `/out/local/bin`.
-Use `srvrports install ninja cmake` in one invocation when building both
-C++ tools. They share a single GCC and uClibc++ build. Start a new boot
-before repeating a large compiler build to recover volatile space.
+```sh
+sh /out/os/tools/portkit/build.sh single
+/build/srvrports install gcc
+/build/srvrports check gcc
+```
 
-The target tables in [x86-64.tar.xz](x86-64.tar.xz) are generated sources.
-The live recipe uses that pinned input as the offline SDK does. It does
-not regenerate the machine descriptions with a fresh GNU configure run.
+An existing GCC receipt makes `install` verify that installation. Use
+`/build/srvrports build gcc` to force a new build in RAM without installing.
+The package driver checks the two original GCC archive digests, unpacks the
+selected core sources and copies the G++ release into the private work tree.
+The build uses the in-session Byacc, Awk, SQLite, zlib and Python packages.
+It does not invoke an installed GCC or the offline SDK stager.
 
-Run these commands from SrvrOS to check the manifests, compare staged
-trees byte for byte and optionally cross-link the front ends. Supply a
-host build of the portkit unpacker and the archive-capable cross driver.
+[The native profile](native.conf) records the fixed x86-64 single-thread
+ABI choices, compiler unit lists and garbage collector scan order for
+4.2.4. These correspond to the configured macros and the C, C++ and
+backend object lists in `guest.mk` and the GTFILES lists in
+`gcc/Makefile.in`. This port does not run a general target autodetection
+or Autoconf pass. [native.py](native.py) expands the release's four
+`config.in` templates, writes the target include order and creates the
+generator commands. The live build uses the release lexer and parser
+sources for gengtype, as shipped by GNU.
+
+Awk processes the option specifications. TinyCC compiles the generators
+and their libiberty and RTL support. They read the instruction descriptions
+under `gcc/config/i386`, create the predicate, condition, instruction and
+scheduling tables and scan the compiler sources for garbage collector
+metadata. The generator executables use the developer heap and buffered
+stdio from the boot SDK. After `GCC_GENERATORS_OK`, [live.py](live.py)
+applies the backend and collector adaptations to these new files.
+TinyCC builds both front ends, the support object and the SrvrOS drivers.
+The smoke tests compile a multi-file C program, a C++ template and a
+sorted vector. Look for `GCC_LIVE_OK` before checking the receipt.
+
+The drivers go to `/out/local/bin`, the compiler programs to
+`/out/local/libexec/gcc`, and support data under `/out/local/lib/gcc`.
+The installed drivers use the boot SDK and optional GNU tools. A fresh
+boot reclaims the volatile build trees.
+
+### Rebuild GCC with GCC
+
+For a second pass, install the matching Binutils package first. Use a
+fresh workspace with the pinned Binutils archive in `/out/distfiles`.
+Start after mounting the volume and running the portkit bootstrap.
+
+```sh
+/build/srvrports install binutils
+/build/srvrports install gcc
+```
+
+Enter the `build` subdirectory of the path printed by `built gcc in`.
+For example, if that path is `/build/ports-012345/gcc`, run
+
+```sh
+cd /build/ports-012345/gcc/build
+sh stage2.sh
+```
+
+Run this in the same boot. If GCC was already installed, use
+`/build/srvrports build gcc` for a fresh tree. The second pass reuses
+the generated sources, SDK runtime and developer allocator and stdio
+objects. It uses the first pass's GCC with GNU as and ld to recompile
+the compiler and support libraries in GNU C89 mode and the SrvrOS
+drivers in GNU C99 mode. GCC's own portable bitmap counter avoids a
+dependency on the missing C runtime helper `__popcountdi2`.
+It replaces intermediate objects in the build directory and leaves the
+first compiler and installed package intact. The two new front ends,
+drivers and private headers live in `stage2/` in RAM. The script runs
+the C and C++ probes there and links an additional C program with GNU
+Binutils. Look for `GCC_STAGE2_OK`. This is a fixed-target two-pass
+build. It does not perform GCC's three-stage comparison.
+
+## Host checks
+
+From the matched SrvrOS root, run the manifest and generator tests.
+Supply a Linux build of the portkit unpacker. The optional `--cc CC`
+argument to the second command also cross-links the front ends with
+the archive-capable TinyCC cross driver.
 
 ```sh
 python3 -B ports/srvros/gcc/generate_live.py --check
-python3 -B ports/srvros/gcc/test_live.py UNPACK --cc CC
+python3 -B ports/srvros/gcc/test_live.py UNPACK
 ```
 
-The December 23 Linux comparison and cross-link passed for the live
-source selections. Look for `GCC_LIVE_OK` in a guest build and run
-`srvrports check gcc` and the compiler probes again after reboot.
+The test replays the guest generator commands with Linux cc and Awk.
+Only after generation does it stage the reference snapshot to compare
+the option tables, RTL constructors, tree checks, collector headers
+and C and C++ SDK headers. This comparison is independent of the guest
+package inputs.

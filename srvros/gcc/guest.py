@@ -54,13 +54,23 @@ def targets(generated):
     }
 
 
-def recipes(dest, groups, live=False):
+def recipes(dest, groups, live=False, second=False):
     # Keep below the guest shell's 256-byte lines and argument limit.
     cc = 'cc' if live else '/build/sdk/bootstrap/workcc'
     lines = ['set -e']
     if live:
         # Refresh command lookup in shells predating inherited PATH support.
         lines.append('export PATH=$PATH')
+    # Reuse the intermediate filenames to keep the volatile workspace small.
+    # The first-stage drivers and front ends remain intact in the parent.
+    output = ''
+    linker = cc
+    if second:
+        output = 'stage2/'
+        lines.extend(['export SRVROS_GCC_ROOT=$PWD', 'mkdir stage2',
+                      'echo GCC_STAGE2_START'])
+        cc = './gcc -fuse-ld=bfd -std=gnu89'
+        linker = '/out/local/bin/gld'
     number = 0
 
     def merge(objs, out):
@@ -70,10 +80,10 @@ def recipes(dest, groups, live=False):
             for i in range(0, len(objs), 10):
                 part = f'p{number}.o'
                 number += 1
-                lines.append(f'{cc} -r -o {part} ' + ' '.join(objs[i:i + 10]))
+                lines.append(f'{linker} -r -o {part} ' + ' '.join(objs[i:i + 10]))
                 merged.append(part)
             objs = merged
-        lines.append(f'{cc} -r -o {out}.o ' + ' '.join(objs))
+        lines.append(f'{linker} -r -o {out}.o ' + ' '.join(objs))
 
     for group, files in groups.items():
         lines.append('echo GCC_BUILD_' + group)
@@ -96,14 +106,30 @@ def recipes(dest, groups, live=False):
         merge(objs, group)
         if group in ('c', 'cp'):
             name = 'cc1' if group == 'c' else 'cc1plus'
-            heap = ' /build/devkit-alloc.o' if live else ''
-            lines.append(f'{cc} -o {name} {group}.o backend.o libcpp.o libdecnumber.o libiberty.o{heap}')
+            heap = ' /build/devkit-alloc.o ../gen-stdio.o' if live else ''
+            lines.append(f'{cc} -o {output}{name} {group}.o backend.o libcpp.o libdecnumber.o libiberty.o{heap}')
             lines.append(f'echo GCC_LINKED_{name}')
     driver = cc + (' -DSRVRPORTS' if live else '')
-    lines.extend([f'{cc} -c -o support.o support.c', f'{driver} -o gcc driver.c', f'{driver} -o g++ driver.c'])
+    if second:
+        # The SrvrOS launcher uses C99 loop declarations.
+        driver = './gcc -fuse-ld=bfd -std=gnu99 -DSRVRPORTS'
+    lines.extend([f'{cc} -c -o {output}support.o support.c', f'{driver} -o {output}gcc driver.c',
+                  f'{driver} -o {output}g++ driver.c'])
+    if second:
+        for name in ('app.ld', 'smoke.sh', 'probe.c', 'multiply.c', 'probe.cpp', 'container.cpp'):
+            lines.append(f'cp {name} stage2/{name}')
+        for folder in ('include', 'cxx'):
+            for path in sorted((dest / folder).rglob('*')):
+                rel = path.relative_to(dest)
+                if path.is_file():
+                    lines.append(f'mkdir -p stage2/{rel.parent}')
+                    lines.append(f'cp {rel} stage2/{rel}')
+        lines.extend(['cd stage2', 'export SRVROS_GCC_ROOT=$PWD', 'sh smoke.sh',
+                      './gcc -fuse-ld=bfd -O2 -o gnu-test probe.c', './gnu-test',
+                      'echo GCC_STAGE2_OK'])
     if any(len(s) >= 256 or len(s.split()) > 16 for s in lines):
         raise SystemExit('GCC build recipe exceeds guest command limits')
-    (dest / 'build.sh').write_text('\n'.join(lines) + '\n')
+    (dest / ('stage2.sh' if second else 'build.sh')).write_text('\n'.join(lines) + '\n')
 
 
 def iterative_tree_marker(path):
@@ -164,8 +190,13 @@ def adapt(dest):
             raise SystemExit('unexpected GCC source in ' + name)
         path.write_text(text.replace(match, change))
 
-    # Configure runs on the staging host to produce the instruction tables.
-    # Remove its optional interfaces absent from the matched target SDK.
+    # Keep GCC's portable bitmap counter when GCC itself compiles this
+    # source. Its builtin lowers to __popcountdi2, absent from the C SDK.
+    replace('gcc/bitmap.c', '#if GCC_VERSION < 3400', '#if 1')
+    replace('gcc/bitmap.c', '#if GCC_VERSION >= 3400', '#if 0')
+
+    # The offline profile can include interfaces absent from the SDK.
+    # The live profile already omits these macros.
     omit = ('ICONV|LANGINFO|LC_MESSAGES|_UNLOCKED|GETRUSAGE|SYS_FILE_H|MINCORE|MEMORY_H|'
             'SYS_ERRLIST|SYS_SIGLIST|STRSIGNAL|WCSWIDTH|ALLOCA_H|LIBINTL|SBRK|SYS_MOUNT_H|'
             'PTRACE|FCNTL64|STDIO_EXT_H|__FSETLOCKING|GAS_MAX_SKIP_P2ALIGN')
@@ -176,6 +207,7 @@ def adapt(dest):
     with (dest / 'gcc/auto-host.h').open('a') as config:
         config.write('''
 #define TARGET_NAME "x86_64-srvros"
+#define PID_TYPE "long int"
 #define GCC_INCLUDE_DIR "/fat/sdk/include"
 #define STANDARD_INCLUDE_DIR "/fat/sdk/include"
 #define PREFIX "/fat/sdk"

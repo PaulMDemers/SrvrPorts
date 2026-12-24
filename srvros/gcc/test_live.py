@@ -1,5 +1,6 @@
-"""Compare native staging with the offline SDK and optionally cross-link both frontends."""
+"""Replay the native generators on Linux and optionally cross-link the front ends."""
 import argparse
+import os
 from pathlib import Path
 import re
 import shlex
@@ -19,15 +20,38 @@ def test(work, unpack, cc):
     for archive, members, dest in (
         (guest.vendored('core'), 'live.files', source),
         (guest.vendored('g++'), 'cxx.files', source / 'extra'),
-        (HERE / 'x86-64.tar.xz', 'generated.files', source / 'generated'),
     ):
-        flags = ['--strip-components=1'] if members != 'generated.files' else []
+        flags = ['--strip-components=1']
         subprocess.run([unpack, *flags, '--files-from=' + str(HERE / members), archive, dest], check=True)
     live.prepare(source, ROOT)
     build = source / 'build'
+    # The configuration describes SrvrOS libc. The Linux test compiler
+    # sees a different strsignal declaration and needs libm explicitly.
+    wrapper = work / 'cc'
+    wrapper.write_text('#!/bin/sh\nexec /usr/bin/cc -std=gnu89 -fcommon -w '
+                       '-DHAVE_STRSIGNAL=1 -DHAVE_DECL_STRSIGNAL=1 "$@"\n')
+    wrapper.chmod(0o700)
+    env = dict(os.environ, GCC_AWK='awk', GCC_HEAP='-lm', GCC_STDIO='', LC_ALL='C',
+               PATH=str(work) + ':' + os.environ['PATH'])
+    subprocess.run(['sh', 'generate.sh'], cwd=build, check=True, env=env)
+    live.finish(build)
     reference = work / 'reference'
     guest.stage(reference)
-    for folder in ['src', 'include', 'cxx']:
+    # The offline SDK is an independent comparison after live generation.
+    # Paths, condition folding and the platform config can legitimately differ.
+    def units(script, compiler):
+        commands = [line for line in script.read_text().splitlines() if ' -DHAVE_CONFIG_H ' in line]
+        assert commands and all(line.startswith(compiler + ' -DHAVE_CONFIG_H ') for line in commands)
+        return [line[len(compiler):] for line in commands]
+
+    expected = units(reference / 'build.sh', '/build/sdk/bootstrap/workcc')
+    assert units(build / 'build.sh', 'cc') == expected
+    assert units(build / 'stage2.sh', './gcc -fuse-ld=bfd -std=gnu89') == expected
+    for name in ['options.c', 'options.h', 'genrtl.c', 'genrtl.h', 'tree-check.h',
+                 'gt-c-decl.h', 'gt-cp-tree.h', 'gtype-c.h', 'gtype-cp.h']:
+        path = Path('src/gcc') / name
+        assert (build / path).read_bytes() == (reference / path).read_bytes(), path
+    for folder in ['include', 'cxx']:
         def tree(root):
             return {path.relative_to(root) for path in (root / folder).rglob('*') if path.is_file()}
         assert tree(build) == tree(reference), tree(build) ^ tree(reference)
@@ -44,6 +68,12 @@ def test(work, unpack, cc):
                                   (ROOT / 'userspace/lib/src/posix_alloc.c').read_text())
     subprocess.run([cc, '-I.', '-I' + str(HERE.parent / 'tinycc/bootstrap'), '-DSRVROS_DEVKIT_HEAP',
                     '-c', '-o', heap, 'alloc.c'], check=True, cwd=build)
+    libc = ROOT / 'userspace/lib/src'
+    (build / 'stdio.c').write_text('#include "compat.h"\n' +
+                                   (libc / 'posix_stdio.c').read_text())
+    subprocess.run([cc, '-I.', '-I' + str(HERE.parent / 'tinycc/bootstrap'), '-I' + str(libc),
+                    '-DSRVROS_DEVKIT_STDIO', '-c', '-o', '../gen-stdio.o', 'stdio.c'],
+                   check=True, cwd=build)
     for line in (build / 'build.sh').read_text().splitlines():
         if line.startswith('cc '):
             args = shlex.split(line.replace('/build/devkit-alloc.o', str(heap)))
