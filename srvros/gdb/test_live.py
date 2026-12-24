@@ -37,7 +37,7 @@ def compare(reference, live):
         line = command.replace("$cc ", "cc ").replace("-Is/", "-I").replace(" -Is ", " ")
         line = line.replace(" s/", " ").replace(" -o gdb ", " -o bin/gdb ")
         commands[i] = line + (" /build/devkit-alloc.o" if " -o bin/gdb " in line else "")
-    assert script == ["set -e", *commands]
+    assert script == ["set -e", "export PATH=$PATH", *commands]
     assert all(len(line) < 255 and len(line.split()) < 16 for line in script)
     print("GDB_LIVE_PREPARE_OK", flush=True)
 

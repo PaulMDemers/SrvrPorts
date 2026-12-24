@@ -256,7 +256,7 @@ static void build(const char *path)
     FILE *local = open_file("local.c", "a");
     local_helpers(local);
     fputs("void initialize_all_files (void)\n{\n", local);
-    fputs("set -e\n", out);
+    fputs("set -e\nexport PATH=$PATH\n", out);
     unsigned count = 0;
     char line[128];
     while (fgets(line, sizeof line, in)) {

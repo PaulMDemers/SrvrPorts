@@ -1,4 +1,5 @@
 set -e
+export PATH=$PATH
 cc=cc
 $cc -o generate generate_uudmap.c
 ./generate uudmap.h bitcount.h mg_data.h

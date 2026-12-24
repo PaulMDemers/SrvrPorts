@@ -64,6 +64,7 @@ def manifests(root):
     build = []
     for line in (root / "build.sh").read_text().splitlines():
         if line.startswith("cc="):
+            build.append("export PATH=$PATH")
             line = "cc=cc"
         if " -o miniperl " in line or " -o perl " in line:
             line += " /build/devkit-alloc.o"

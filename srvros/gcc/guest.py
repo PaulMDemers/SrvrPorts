@@ -58,6 +58,9 @@ def recipes(dest, groups, live=False):
     # Keep below the guest shell's 256-byte lines and argument limit.
     cc = 'cc' if live else '/build/sdk/bootstrap/workcc'
     lines = ['set -e']
+    if live:
+        # Refresh command lookup in shells predating inherited PATH support.
+        lines.append('export PATH=$PATH')
     number = 0
 
     def merge(objs, out):
