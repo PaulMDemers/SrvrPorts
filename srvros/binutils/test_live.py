@@ -36,6 +36,8 @@ def compare(work, reference):
         line = line.replace(' s/', ' ')
         for tool in TOOLS:
             line = line.replace(' -o ' + tool + ' ', ' -o bin/' + tool + ' ')
+        if line.startswith(('cc -o bin/gas ', 'cc -o bin/gld ')):
+            line += ' $BFD_HEAP'
         expected[i] = line
     assert recipe == ['set -e', *expected]
     assert all(len(line) < 255 and len(line.split()) < 16 for line in recipe)
@@ -75,6 +77,7 @@ def test(root, args):
     compiler.write_text('#!/bin/sh\nexec gcc -std=gnu99 -fcommon -D_GNU_SOURCE -no-pie "$@"\n')
     compiler.chmod(0o755)
     env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'])
+    env.pop('SRVROS_OS', None)
     out = subprocess.check_output(['sh', HERE / 'live.sh', HERE], cwd=work, env=env,
                                   text=True, timeout=300)
     assert out.splitlines()[-6:] == ['srvr_square(int)', 'srvr_square', 'probe.s:5',
@@ -99,7 +102,7 @@ def test(root, args):
         for program in ('live', 'check-module'):
             subprocess.run([cc, '-o', program, HERE / (program + '.c')], cwd=work, check=True)
         for line in (work / 'build.sh').read_text().splitlines()[1:]:
-            subprocess.run([cc, *line.split()[1:]], cwd=work, check=True)
+            subprocess.run([cc, *line.replace('$BFD_HEAP', '').split()[1:]], cwd=work, check=True)
         for name in TOOLS:
             check_elf(tools / name, 2)
         print('Live Binutils cross-links passed')

@@ -273,7 +273,7 @@ static void build(const char *sources)
     }
     fputs("cc " FLAGS " -o bin/addr2line binutils/addr2line.c binutils.o common.o\n"
           "cc " FLAGS " -o bin/c++filt binutils/cxxfilt.c binutils.o common.o\n"
-          "cc -o bin/gas gas.o common.o\ncc -o bin/gld ld.o common.o\n", out);
+          "cc -o bin/gas gas.o common.o $BFD_HEAP\ncc -o bin/gld ld.o common.o $BFD_HEAP\n", out);
     finish(out);
 }
 

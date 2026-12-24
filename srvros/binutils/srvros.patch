@@ -16,3 +16,13 @@
 -	  sprintf (timebuf, "%.12s %.4s", ctime_result + 4, ctime_result + 20);
 +	  if (!date || !strftime (timebuf, sizeof timebuf, "%b %d %H:%M %Y", date))
 +            strcpy (timebuf, "?");
+--- a/bfd/cache.c
++++ b/bfd/cache.c
+@@ -494,2 +494,7 @@
+   BFD_ASSERT (abfd->iostream != NULL);
++  /* SrvrOS buffers regular file writes in the descriptor. Avoid
++     committing the whole ELF file on each stdio buffer fill or seek.
++     Keep BFD's flush and close boundaries and buffered input.  */
++  if (abfd->direction == write_direction)
++    setvbuf ((FILE *) abfd->iostream, NULL, _IONBF, 0);
+   if (open_files >= bfd_cache_max_open ())

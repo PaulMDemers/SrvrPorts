@@ -8,6 +8,12 @@ patch -p1 -i "$1/srvros.patch"
 mv opcodes/i386-tbl.h opcodes/i386-tbl.in
 cc -o prepare "$1/live.c"
 ./prepare "$1/sources"
+# GNU assembly and partial links of GCC need the development allocator.
+# The Linux recipe test uses its host libc.
+case "x$SRVROS_OS" in
+    x) export BFD_HEAP= ;;
+    *) export BFD_HEAP=/build/devkit-alloc.o ;;
+esac
 sh build.sh
 cd bin
 cp "$1/probe.s" probe.s
