@@ -44,6 +44,32 @@ def check_module(cc, tmp):
               'accepted incompatible module option ' + flag)
         check(module.read_bytes() == data, 'bad arguments changed module')
 
+    def needed(path):
+        elf = path.read_bytes()
+        _, _, _, _, _, off, _, _, _, step, n = struct.unpack_from('<16sHHIQQQIHHH', elf)
+        programs = [struct.unpack_from('<IIQQQQQQ', elf, off+i*step) for i in range(n)]
+        dynamic = next(p for p in programs if p[0] == 2)
+        tags = [struct.unpack_from('<QQ', elf, pos)
+                for pos in range(dynamic[2], dynamic[2]+dynamic[5], 16)]
+        strings = dict(tags)[5]
+        base = next(p[2]+strings-p[3] for p in programs
+                    if p[0] == 1 and p[3] <= strings < p[3]+p[5])
+        return [elf[base+offset:].split(b'\0', 1)[0] for tag, offset in tags if tag == 1]
+
+    source.write_text('extern int srvr_add(int,int); int sum(int a) {return srvr_add(a,2);}')
+    client = tmp / 'client.so'
+    subprocess.run([cc, '-shared', '-o', client, source, module], check=True)
+    check(needed(client) == [b'add.so'], 'direct dependency should be a basename')
+    source.write_text('extern int sum(int); int run(void) {return sum(40);}')
+    parent = tmp / 'parent.so'
+    subprocess.run([cc, '-shared', '-o', parent, source, client], check=True)
+    check(needed(parent) == [b'client.so'], 'unexpected transitive library search')
+    check(subprocess.run([cc, '-o', parent, source, client], capture_output=True).returncode == 2,
+          'accepted shared library as input to static link')
+    check(subprocess.run([cc, '-shared', '-o', module, source, module],
+                         capture_output=True).returncode == 1, 'overwriting input module')
+    check(module.read_bytes() == data, 'module alias changed input')
+
 
 def check_dependencies(cc, tmp):
     include = tmp / 'include'

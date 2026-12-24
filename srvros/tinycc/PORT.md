@@ -23,23 +23,38 @@ The host partial link rejects initialized TLS. TinyCC supplies stddef,
 stdbool, stdarg and va_list helpers. A local LP64 stdint header also maps
 the SDK layout assertions to compile-time array bounds.
 
-The file-only driver accepts `cc [-c|-r] [-nostdlib] [-mno-sse] [-Idir] [-Ldir] [-Dname[=value]] -o output input.c [more.c file.S file.o file.a -lname ...]`.
+The file-only driver accepts `cc [-c|-r|-shared] [-nostdlib] [-mno-sse] [-Idir] [-Ldir] [-Dname[=value]] -o output input.c [more.c file.S file.o file.a -lname ...]`.
 Use separate `-c` calls for each source or compile and link directly. The SDK
 contains an already combined startup, libc, desktop runtime and widget object.
 Every executable carries this code, including unused portions. Rebuild the disk
-when changing the OS ABI. C++, shared libraries, arbitrary host objects,
+when changing the OS ABI. C++, dynamically linked executables, arbitrary host objects,
 and full C standard conformance are outside this profile.
 
-## Self-contained modules
+## Native shared libraries
 
 `cc -shared -o add.so add.c` emits an x86-64 ET_DYN library with no
 startup object, interpreter or implicit SDK libraries. The static
-executable driver remains the default. The module profile targets
-standalone functions without external calls or TLS. Inspect the result
+executable driver remains the default. Inspect the result
 with `readelf -l -d -r` and use only modules compatible with the installed
 runtime. The driver rejects combinations with `-c`, `-r` or `-static`.
 The patch handles modules with an empty GOT relocation table and sets
 the ELF entry and dynamic symbol header for library use.
+
+With `-shared`, use explicit `.so` inputs after the sources to record
+direct `DT_NEEDED` entries. For example, `cc -shared -o client.so client.c add.so`
+lets the matched SrvrOS loader resolve function and data imports from
+`add.so` in the same directory. Use a simple basename for the provider
+or its ELF SONAME. The linker reads the provider's own symbol table
+and leaves transitive dependencies to the runtime. This avoids implicit
+host library searches. `-l` continues to select static archives.
+
+An unbound import can still link. The loader requires a definition
+in the dependency graph or an explicitly opened `RTLD_GLOBAL` library.
+Use trusted inputs only. Dynamic TLS and host executable imports are
+outside the module profile. The SrvrOS `docs/native-modules.md` guide
+has the full restrictions and guest commands. Run `make test-native-modules`
+for Linux x86-64 cross-link checks and `make smoke-portkit` with a fresh
+guest-built SDK image to exercise both binding modes across a reboot.
 
 ## Header dependencies
 
@@ -148,8 +163,8 @@ and libsrvrui.a, indexes them with the native ar and ranlib, and links a
 new workcc. The live cc uses /fat/sdk/lib and the build copy uses
 /build/sdk/lib. The as and ld names select TinyCC's x86-64 assembler and
 freestanding static linker. Use explicit -o paths. An ld invocation must
-supply the startup object and libraries. General linker scripts, shared
-objects, and full GNU as/ld option compatibility are outside this profile.
+supply the startup object and libraries. General linker scripts,
+dynamic executable linking and full GNU as/ld compatibility are outside this profile.
 
 The optional development disk compiles libtcc with SRVROS_BIG_HEAP. This
 keeps large compiler buffers in anonymous mappings, leaving the bounded
