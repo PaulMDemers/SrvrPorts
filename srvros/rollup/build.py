@@ -21,8 +21,8 @@ def run(*args, **opts):
     subprocess.run(args, check=True, **opts)
 
 
-def fetch(name, url, digest):
-    path = out / name
+def fetch(name, url, digest, directory=out):
+    path = directory / name
     if not path.exists():
         tmp = path.with_suffix('.part')
         run('curl', '-fsSL', '--retry', '3', '-o', tmp, url)
@@ -32,18 +32,21 @@ def fetch(name, url, digest):
     return path
 
 
-def tools():
+def tools(version=toolchain):
+    out.mkdir(exist_ok=True, parents=True)
     # Keep the host compiler and its module cache private to this build.
     cargo = out / 'cargo'
     os.environ.update(CARGO_HOME=str(cargo), RUSTUP_HOME=str(out / 'rustup'),
                       PATH=str(cargo / 'bin') + os.pathsep + os.environ['PATH'],
-                      RUSTUP_TOOLCHAIN=toolchain, CARGO_BUILD_JOBS='2')
+                      RUSTUP_TOOLCHAIN=version, CARGO_BUILD_JOBS='2')
     init = fetch('rustup-init',
                  f'https://static.rust-lang.org/rustup/archive/1.28.2/{target}/rustup-init',
                  '20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c')
-    if not (out / 'rustup/toolchains' / f'{toolchain}-{target}/bin/rustc').exists():
+    if not (cargo / 'bin/rustup').is_file():
         init.chmod(0o755)
-        run(init, '-y', '--profile', 'minimal', '--no-modify-path', '--default-toolchain', toolchain)
+        run(init, '-y', '--profile', 'minimal', '--no-modify-path', '--default-toolchain', version)
+    elif not (out / 'rustup/toolchains' / f'{version}-{target}/bin/rustc').exists():
+        run('rustup', 'toolchain', 'install', version, '--profile', 'minimal', '--no-self-update')
 
 
 def prepare():
@@ -77,13 +80,13 @@ def prepare():
     return dest / 'rust'
 
 
-def notices(src):
-    docs = out / 'rustup/toolchains' / f'{toolchain}-{target}/share/doc/rust'
-    shutil.copyfile(docs / 'COPYRIGHT-library.html', out / 'LICENSE-rust.html')
+def notices(src, directory=out, version=toolchain):
+    docs = out / 'rustup/toolchains' / f'{version}-{target}/share/doc/rust'
+    shutil.copyfile(docs / 'COPYRIGHT-library.html', directory / 'LICENSE-rust.html')
     # Include the registry crates present from this locked build. Only
     # host/target-selected crates are necessarily downloaded.
     registry = out / 'cargo/registry/src'
-    with (out / 'LICENSE-crates').open('wb') as bundle:
+    with (directory / 'LICENSE-crates').open('wb') as bundle:
         for entry in tomllib.loads((src / 'Cargo.lock').read_text())['package']:
             if 'source' not in entry:
                 continue

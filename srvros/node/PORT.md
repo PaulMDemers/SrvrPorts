@@ -867,6 +867,43 @@ changes. npm added 174 packages including the two workspace links.
 React 19.3.1, TypeScript 5.8.3 and Vite 6.4.6 passed development,
 production builds, preview and Chromium interaction checks.
 
+## Native Rolldown and Vite 8 (M33)
+
+Use `make -j2 test-node-rolldown NODE_APP_FLAGS=--kvm` on x86-64 Linux.
+The [native libraries](../rolldown/PORT.md) supply Rolldown 1.6.0 and
+Lightning CSS 1.33.0 to the public packages through the registry image.
+Their selectors use the same version, URL and integrity checks as M32.
+The [M33 test](../../../docs/node-port.md#vite-8-with-native-rolldown-m33)
+generates both TypeScript projects from create-vite 9.2.1, which accepts
+Vite 8.4 and uses the JavaScript TypeScript 6 compiler. For the native
+compiler and Oxlint, use [M34](#native-typescript-7-and-oxlint-m34).
+
+The [M33 Q35/KVM check](../../../docs/node-port.md#m33-verification)
+used SrvrOS `339c52974f24f7a5deb68fd7c7647090a823f0e2` and SrvrPorts
+`b6d3c3a93e31067ebdb9b6bbc9d7e3d4ef812bca` with local M33 changes.
+The final kernel supports 32 workers and 2,048 mapping regions per
+process. With 2048 MiB RAM and the default worker pools, Vite 8.4.6,
+React 19.3.1 and TypeScript 6.0.3 passed development, type checks,
+production builds, previews and Chromium interaction.
+
+## Native TypeScript 7 and Oxlint (M34)
+
+The registry image includes [tsc](../typescript/PORT.md) and the
+[Oxlint binding](../oxlint/PORT.md). npm selects a private provider
+for each matching public client. It checks URL, version and SHA-512
+before adapting the installed selector. The TypeScript launcher retains
+its ownership checks. The new [guest suite](../../../docs/node-port.md#native-typescript-7-and-oxlint-m34)
+uses create-vite 9.4.2 and both tools from the generated workspace.
+Run `make -j1 test-node-typescript NODE_APP_FLAGS=--kvm` from SrvrOS.
+
+SrvrOS rejects process replacement while Node has active workers.
+The [target builtins](linux/runtime/js2c.py) provide a catchable
+platform error for `process.execve`, allowing TypeScript's upstream
+launcher to use its own synchronous child-process fallback. Its
+experimental API warning may appear even on a successful run.
+The [M34 QEMU results](../../../docs/node-port.md#m34-verification)
+cover the installed commands and generated project scripts.
+
 ## Upstream
 
 - Project: Node.js

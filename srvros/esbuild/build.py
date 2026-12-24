@@ -24,7 +24,7 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, **kwargs)
 
 
-def build():
+def prepare(out, toolchain, digest):
     out.mkdir(parents=True, exist_ok=True)
     archive = out / toolchain
     if not archive.exists():
@@ -49,25 +49,34 @@ def build():
             '-std=gnu11', '-ffreestanding', '-fno-stack-protector', '-fno-stack-check',
             '-fno-lto', '-fno-PIC', '-mno-red-zone', '-O2', '-Wall', '-Werror',
             '-isystem', 'build/sysroot/srvros/include', '-c', port / src, '-o', out / (src.split('.')[0] + '.o'))
+    shutil.copyfile(out / 'go/LICENSE', out / 'LICENSE-go')
+    return go
+
+
+def compile_command(go, out, src, command, binary):
+    # Go doesn't track the external driver's SDK and adapter objects.
+    # Always link a fresh output while reusing cached Go packages.
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        linked = Path(tmp) / binary.name
+        run(go, 'build', '-overlay', out / 'overlay/overlay.json', '-trimpath',
+            '-buildvcs=false', '-tags', 'netgo,osusergo', '-mod=readonly',
+            '-ldflags', f'-s -w -linkmode=external -extld={port}/link',
+            '-o', linked, './cmd/' + command, cwd=src)
+        run('strip', linked)
+        linked.replace(binary)
+
+
+def build():
+    go = prepare(out, toolchain, digest)
     for version, checksum in packages.items():
         module = 'github.com/evanw/esbuild@v' + version
         meta = json.loads(subprocess.check_output([go, 'mod', 'download', '-json', module]))
         if meta['Sum'] != checksum or meta['GoModSum'] != 'h1:D2vIQZqV/vIf/VRHtViaUtViZmG7o+kKmlBfVQuRi48=':
             raise SystemExit('unexpected Go module ' + module)
         binary = out / ('esbuild-' + version)
-        # Go doesn't track the external driver's SDK and adapter objects.
-        # Always link a fresh output while reusing cached Go packages.
-        with tempfile.TemporaryDirectory(dir=out) as tmp:
-            linked = Path(tmp) / binary.name
-            run(go, 'build', '-overlay', out / 'overlay/overlay.json', '-trimpath',
-                '-buildvcs=false', '-tags', 'netgo,osusergo', '-mod=readonly',
-                '-ldflags', f'-s -w -linkmode=external -extld={port}/link',
-                '-o', linked, './cmd/esbuild', cwd=meta['Dir'])
-            run('strip', linked)
-            linked.replace(binary)
+        compile_command(go, out, meta['Dir'], 'esbuild', binary)
         shutil.copyfile(Path(meta['Dir']) / 'LICENSE.md', out / ('LICENSE-' + version))
         print(binary)
-    shutil.copyfile(out / 'go/LICENSE', out / 'LICENSE-go')
     sys_module = out / 'gopath/pkg/mod/golang.org/x/sys@v0.0.0-20220715151400-c0bba94af5f8'
     shutil.copyfile(sys_module / 'LICENSE', out / 'LICENSE-x-sys')
 

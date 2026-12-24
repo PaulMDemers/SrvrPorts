@@ -2,8 +2,8 @@
 
 // Used by the SDK-equipped npm image only, after pacote has authenticated
 // and unpacked the client and before Arborist runs its lifecycle scripts.
-const { readFile, writeFile, mkdir, chmod } = require('node:fs/promises')
-const { join } = require('node:path')
+const { readdir, readFile, writeFile, mkdir, chmod } = require('node:fs/promises')
+const { dirname, join } = require('node:path')
 const { checkPlatform } = require('npm-install-checks')
 const providers = require('./providers.json')
 const semver = require('semver')
@@ -36,7 +36,7 @@ module.exports = async function installNative (node, extracted) {
   // and permits independent versions at different depths in the same tree.
   const dest = join(node.path, 'srvros')
   await mkdir(dest)
-  if (pkg.main.startsWith('bin/')) await mkdir(join(dest, 'bin'))
+  if (dirname(pkg.main) !== '.') await mkdir(join(dest, dirname(pkg.main)))
   for (const file of ['package.json', pkg.main, ...provider.notices]) {
     await writeFile(join(dest, file), await readFile(join(source, file)), { flag: 'wx' })
   }
@@ -47,7 +47,26 @@ module.exports = async function installNative (node, extracted) {
       const dir = file === 'install.js' ? './srvros' : '../srvros'
       await replace(node.path, file, key, key + '\n  "srvros x64 LE": "' + dir + '",')
     }
-  } else {
+  } else if (client === 'typescript') {
+    // Keep the client's path ownership and realpath checks for this local package.
+    const key = 'function resolvePlatformPackageJson(fromPackageJsonPath, name) {'
+    await replace(node.path, 'lib/getExePath.js', key, key +
+      '\n        if (name === "@typescript/typescript-srvros-x64") return path.join(path.dirname(fromPackageJsonPath), "srvros", "package.json");')
+  } else if (client === 'oxlint') {
+    const key = 'else if (process.platform === "android") {'
+    await replace(node.path, 'dist/bindings.js', key,
+      'else if (process.platform === "srvros" && process.arch === "x64") return require("../srvros");\n\t' + key)
+  } else if (client === 'rolldown') {
+    const files = await readdir(join(node.path, 'dist/shared'))
+    const bindings = files.filter(file => /^binding-[\w-]+\.mjs$/.test(file))
+    if (bindings.length !== 1) throw new Error('Unexpected Rolldown binding layout')
+    const key = 'else if (process.platform === "android") {'
+    await replace(node.path, 'dist/shared/' + bindings[0], key,
+      'else if (process.platform === "srvros" && process.arch === "x64") return __require("../../srvros");\n\t\t' + key)
+  } else if (client === 'lightningcss') {
+    await replace(node.path, 'node/index.js', 'let native;\ntry {',
+      'let native;\nif (process.platform === "srvros" && process.arch === "x64") native = require("../srvros");\nelse try {')
+  } else if (client === 'rollup') {
     const key = 'const bindingsByPlatformAndArch = {'
     await replace(node.path, 'dist/native.js', key,
       key + "\n\tsrvros: { x64: { base: 'srvros-x64' } },")

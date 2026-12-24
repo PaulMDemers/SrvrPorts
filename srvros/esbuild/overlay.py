@@ -39,8 +39,12 @@ s = (root / name).read_text().replace('const preemptMSupported = true', 'const p
 s = s.replace('func initsig(preinit bool) {', 'func initsig(preinit bool) {\n\treturn')
 replace(name, s)
 
+# The syscall implementation moved into a linux subpackage in newer Go versions.
+syscalls = 'internal/runtime/syscall/asm_linux_amd64.s'
+if not (root / syscalls).exists():
+    syscalls = 'internal/runtime/syscall/linux/asm_linux_amd64.s'
 for name in ('runtime/sys_linux_amd64.s', 'runtime/time_linux_amd64.s',
-             'internal/runtime/syscall/asm_linux_amd64.s', 'syscall/asm_linux_amd64.s'):
+             syscalls, 'syscall/asm_linux_amd64.s'):
     s = (root / name).read_text()
     if name.startswith('runtime/sys_'):
         # Pass the Go m, g, mstart and child entry explicitly instead of

@@ -38,9 +38,15 @@ def native(npm, build):
     clients = []
     for name, releases in json.loads((here / 'providers.json').read_bytes()).items():
         for version, integrity in releases.items():
-            if name == 'rollup':
-                package = '@rollup/rollup-srvros-x64'
-                main = binary = 'rollup.srvros-x64.node'
+            if name in ('rollup', 'rolldown', 'lightningcss', 'oxlint'):
+                package = {'rollup': '@rollup/rollup-srvros-x64',
+                           'rolldown': '@rolldown/binding-srvros-x64',
+                           'oxlint': '@oxlint/binding-srvros-x64',
+                           'lightningcss': 'lightningcss-srvros-x64'}[name]
+                main = binary = name + '.srvros-x64.node'
+            elif name == 'typescript':
+                package = '@typescript/typescript-srvros-x64'
+                main, binary = 'lib/tsc', 'tsc'
             elif name == 'esbuild':
                 package = '@esbuild/srvros-x64'
                 main, binary = 'bin/esbuild', 'esbuild-' + version
@@ -52,7 +58,8 @@ def native(npm, build):
             (dest / main).parent.mkdir(parents=True)
             shutil.copyfile(build / name / binary, dest / main)
             meta = dict(name=package, version=version, main=main, os=['srvros'], cpu=['x64'],
-                        libc=['srvros'], private=True, license='MIT')
+                        libc=['srvros'], private=True,
+                        license={'typescript': 'Apache-2.0', 'lightningcss': 'MPL-2.0'}.get(name, 'MIT'))
             (dest / 'package.json').write_text(json.dumps(meta) + '\n')
             notices = []
             for path in sorted((build / name).glob('LICENSE-*')):

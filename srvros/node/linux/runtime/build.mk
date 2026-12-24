@@ -305,6 +305,9 @@ test-node-vite: node-vite-image $(NODE_RUNTIME_ISO)
 	    --app $(NODE_RUNTIME_PORT)/npm/frontend $(NODE_APP_FLAGS)
 
 include ports/srvros/rollup/build.mk
+include ports/srvros/rolldown/build.mk
+include ports/srvros/oxlint/build.mk
+include ports/srvros/typescript/build.mk
 
 .PHONY: test-node-react
 test-node-react: node-npm-exec-image node-esbuild node-rollup $(NODE_RUNTIME_ISO)
@@ -312,7 +315,7 @@ test-node-react: node-npm-exec-image node-esbuild node-rollup $(NODE_RUNTIME_ISO
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
 
 .PHONY: node-frontend-registry-image test-node-frontend-registry
-node-frontend-registry-image: node-esbuild node-rollup $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(USER_SH) $(USER_ENV)
+node-frontend-registry-image: node-esbuild node-typescript node-oxlint $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(USER_SH) $(USER_ENV)
 	$(PYTHON) tools/node_npm_exec.py image --build $(NODE_RUNTIME_BUILD) --npm $(V8_SRC)/deps/npm \
 	    --sh $(USER_SH) --env $(USER_ENV) --app $(NODE_RUNTIME_PORT)/npm/cli --native-build build
 
@@ -323,4 +326,14 @@ test-node-frontend-registry: node-frontend-registry-image $(NODE_RUNTIME_ISO)
 .PHONY: test-node-fresh
 test-node-fresh: node-frontend-registry-image $(NODE_RUNTIME_ISO)
 	$(PYTHON) tools/node_react.py --fresh --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
+	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
+
+.PHONY: test-node-rolldown
+test-node-rolldown: node-frontend-registry-image $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_react.py --vite8 --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
+	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
+
+.PHONY: test-node-typescript
+test-node-typescript: node-frontend-registry-image $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_react.py --typescript7 --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)

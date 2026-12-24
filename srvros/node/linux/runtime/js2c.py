@@ -1,4 +1,4 @@
-"""Embed target builtins with native recursive watches, keeping host lib/ pristine."""
+"""Embed target-specific Node builtins, keeping host lib/ pristine."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,5 +18,14 @@ with tempfile.TemporaryDirectory(dir=Path(output).parent) as directory:
         if source.count(guard) != 1:
             raise SystemExit(f"{name}: review recursive fs.watch selection")
         path.write_text(source.replace(guard, guard + " && process.platform !== 'srvros'"))
+    # The kernel can replace a single-threaded image, but Node starts
+    # worker threads before executing JS. Use Node's catchable platform
+    # error instead of calling the binding, which aborts on exec failure.
+    path = stage / "lib/internal/process/per_thread.js"
+    source = path.read_text()
+    guard = "process.platform === 'win32' || process.platform === 'os400'"
+    if source.count(guard) != 1:
+        raise SystemExit("review process.execve platform checks")
+    path.write_text(source.replace(guard, guard + " || process.platform === 'srvros'"))
     subprocess.run([Path(tool).resolve(), Path(output).resolve(), *inputs],
                    cwd=stage, check=True)

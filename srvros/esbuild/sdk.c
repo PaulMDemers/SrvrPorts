@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <srvros/exec_limits.h>
+#include <srvros/path_limits.h>
 #include <srvros/sys.h>
 
 _Thread_local uintptr_t sdk_stack;
@@ -100,6 +101,20 @@ static long entries(int fd, char *out, size_t size) {
 
 static long result(long r) { return r < 0 ? -errno : r; }
 
+/* Go's os.Executable reads this procfs link. Preserve readlink's
+ * truncation and lack of a trailing NUL when using the native query. */
+static long go_readlink(int fd, const char *path, char *out, size_t size) {
+    if (strcmp(path, "/proc/self/exe") != 0) return result(readlinkat(fd,path,out,size));
+    if (!size) return -EINVAL;
+    char exe[SRV_PATH_MAX];
+    long r = srv_exepath(exe, sizeof(exe));
+    if (r < 0) return r;
+    size_t n = strlen(exe);
+    if (n > size) n = size;
+    memcpy(out, exe, n);
+    return (long)n;
+}
+
 long srvdispatch(long *v) {
     long a=v[1], b=v[2], c=v[3], d=v[4], e=v[5], f=v[6];
     switch ((int)v[0]) {
@@ -134,7 +149,7 @@ long srvdispatch(long *v) {
     case 72: return result(fcntl(a,b,(int)c));
     case 79: return getcwd((void *)a,b) ? (long)strlen((void *)a)+1 : -errno;
     case 80: return result(chdir((void *)a));
-    case 89: return result(readlink((void *)a,(void *)b,c));
+    case 89: return go_readlink(AT_FDCWD,(void *)a,(void *)b,c);
     case 102: return getuid();
     case 104: return getgid();
     case 107: return geteuid();
@@ -157,7 +172,7 @@ long srvdispatch(long *v) {
     case 258: return result(mkdirat(a,(void *)b,c));
     case 262: return metadata(a,(void *)b,(void *)c,d);
     case 263: return result(unlinkat(a,(void *)b,c));
-    case 267: return result(readlinkat(a,(void *)b,(void *)c,d));
+    case 267: return go_readlink(a,(void *)b,(void *)c,d);
     case 269: return (int)a==AT_FDCWD ? result(access((void *)b,c)) : -ENOSYS;
     case 281: return result(epoll_wait(a,(void *)b,c,d));
     case 290: return result(eventfd(a,b));
