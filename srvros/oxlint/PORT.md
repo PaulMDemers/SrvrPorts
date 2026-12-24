@@ -23,18 +23,22 @@ crate to a static archive and reuses the [Rolldown SDK link](../rolldown/build.p
 It stages Oxc, third-party, Rust and crate notices with the result.
 To limit peak compiler memory on small hosts, Cargo uses one job and
 builds the rule crate with 256 code generation units at optimization
-level zero. The [CLI patch](cli.patch) rejects type-aware mode before starting
-the optional oxlint-tsgolint program. Its Linux process launch
-code would otherwise require a separate glibc process ABI.
+level zero. The [CLI patch](cli.patch) uses the [Rust adapter](child.rs)
+and [SDK bridge](abi.c) for the optional [tsgolint](../tsgolint/PORT.md)
+process. The SDK owns the spawn actions, process ID, close-on-exec
+pipes, termination and wait status. Oxlint retains executable discovery,
+headless protocol framing, its reader thread and diagnostic processing.
 
 The public CLI runs under Node.js and loads the native Rust linter through
 `@oxlint/binding-srvros-x64`. The [npm adapter](../node/linux/runtime/npm/native.cjs)
 adds that platform selector to the installed client after verifying
 its exact archive identity. From the installed workspace run
 `node_modules/.bin/oxlint --version`. The test covers CLI linting and
-the React template's JSON configuration. Type-aware linting via the
-separate oxlint-tsgolint package, external plugins and the language
-server are outside this profile.
+the React template's JSON configuration. With `oxlint-tsgolint@7.1.2000`
+installed, run `node_modules/.bin/oxlint --type-aware`. The
+[M35 suite](../../../docs/node-port.md#incremental-development-m35)
+checks type-dependent findings. External plugins and the Oxlint
+language server are outside this profile.
 
 ## Verification
 
@@ -47,3 +51,13 @@ Oxlint flagged a debugger statement with exit 1. The vanilla and React
 projects passed with 96 and 116 rules respectively. The verified binding
 SHA-256 was
 `0ec0c609979f00d2ce8bf01df1ab13d92adf6b9cd20d7b9b24988120bf0cb6e3`.
+
+### M35 verification
+
+The [Q35/KVM checks](../../../docs/node-port.md#m35-verification) used
+SrvrOS `42e501994b15447a98afe096f400e0883d17956f` and SrvrPorts
+`5c1466a6e3891fe7dafbb2075920bab943b11bf8` plus M35 changes.
+The M35 binding SHA-256 was
+`ade05985b34068f57b8a0e2f605cec1b7d202737e6300e194d7586506298da44`.
+The type-dependent failure and correction passed, followed by a clean
+React lint with 131 rules.

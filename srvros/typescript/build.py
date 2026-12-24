@@ -21,11 +21,15 @@ def notices(go, src):
     for name in ('LICENSE', 'NOTICE'):
         shutil.copyfile(src.parent / (name + '.txt'), out / ('LICENSE-typescript-' + name))
     shutil.copyfile(src / 'LICENSE', out / 'LICENSE-tsc')
+    module_notices(go, src, 'tsc', out)
+
+
+def module_notices(go, src, command, dest):
     modules = subprocess.check_output([
         go, 'list', '-deps', '-mod=readonly', '-tags', 'netgo,osusergo', '-f',
-        '{{if and .Module (not .Module.Main)}}{{.Module.Path}}@{{.Module.Version}} {{.Module.Dir}}{{end}}',
-        './cmd/tsc'], cwd=src, text=True)
-    with (out / 'LICENSE-modules').open('wb') as bundle:
+        '{{if and .Module (not .Module.Main) (not .Module.Replace)}}{{.Module.Path}}@{{.Module.Version}} {{.Module.Dir}}{{end}}',
+        './cmd/' + command], cwd=src, text=True)
+    with (dest / 'LICENSE-modules').open('wb') as bundle:
         for entry in sorted(set(modules.splitlines())):
             name, path = entry.split(' ', 1)
             licenses = sorted(Path(path).glob('LICENSE*'))
@@ -36,7 +40,7 @@ def notices(go, src):
                 bundle.write(file.read_bytes() + b'\n')
 
 
-def adapt_signals(src):
+def adapt_command(src):
     # Go's Linux signal trampolines cannot be installed on SrvrOS. Keep
     # the SDK's default interrupt/termination actions for this command.
     platform = src / 'cmd/tsc/platform.go'
@@ -49,10 +53,25 @@ def adapt_signals(src):
     overlay = out / 'overlay/overlay.json'
     config = json.loads(overlay.read_text())
     config['Replace'][str(platform)] = str(adapted)
+    # handleExit returns io.EOF. Preserve that cause through dispatch
+    # cancellation so Server.Run recognizes a clean stdio exit. Other
+    # cancellations, including the parent watchdog, remain failures.
+    server = src / 'internal/lsp/server.go'
+    text = server.read_text()
+    exit_case = 'else if errors.Is(err, io.EOF) {\n\t\t\t\tlspExit(nil)'
+    receive = 'req, err := s.requestQueue.Get(ctx)\n\t\tif err != nil {'
+    if text.count(exit_case) != 1 or text.count(receive) != 1:
+        raise ValueError('unexpected TypeScript LSP dispatch loop')
+    text = text.replace(exit_case, exit_case.replace('lspExit(nil)', 'lspExit(err)'))
+    text = text.replace(receive, receive +
+                        '\n\t\t\tif errors.Is(context.Cause(ctx), io.EOF) { return io.EOF }')
+    adapted = out / 'overlay/server.go'
+    adapted.write_text(text)
+    config['Replace'][str(server)] = str(adapted)
     overlay.write_text(json.dumps(config, indent=2))
 
 
-def build():
+def prepare():
     go = sdk.prepare(out, 'go1.27.5.linux-amd64.tar.gz',
                      '174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91')
     archive = fetch('typescript-7.1.2.tar.gz',
@@ -64,13 +83,18 @@ def build():
             tar.extractall(tmp, filter='data')
             (Path(tmp) / tree.name).rename(tree)
     src = tree / 'tsc'
-    adapt_signals(src)
-    binary = out / 'tsc'
+    adapt_command(src)
     # Limit host compiler memory for the generated AST and checker packages.
     # The upstream PGO profile targets a different runtime.
     # Keep temporary package archives off the host's RAM-backed /tmp.
     os.environ.update(GOMAXPROCS='1', GOMEMLIMIT='950MiB', GOFLAGS='-pgo=off',
                       GOTMPDIR=str(out))
+    return go, src
+
+
+def build():
+    go, src = prepare()
+    binary = out / 'tsc'
     sdk.compile_command(go, out, src, 'tsc', binary)
     notices(go, src)
     print(binary)

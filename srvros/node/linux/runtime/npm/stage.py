@@ -44,6 +44,9 @@ def native(npm, build):
                            'oxlint': '@oxlint/binding-srvros-x64',
                            'lightningcss': 'lightningcss-srvros-x64'}[name]
                 main = binary = name + '.srvros-x64.node'
+            elif name == 'oxlint-tsgolint':
+                package = '@oxlint-tsgolint/srvros-x64'
+                main = binary = 'tsgolint'
             elif name == 'typescript':
                 package = '@typescript/typescript-srvros-x64'
                 main, binary = 'lib/tsc', 'tsc'
@@ -80,6 +83,14 @@ def native(npm, build):
                         '      fullMetadata: !!this.options.fullMetadata,\n      srvrosNative: true,')
     tree.write_text(text.replace('await promiseCallLimit(promises)',
                                  'await promiseCallLimit(promises, { limit: 4 })'))
+    # The helper is itself a CLI. Let npm link directly to its executable
+    # without changing the public manifest or the graph saved to the lock.
+    rebuild = arborist / 'rebuild.js'
+    text = rebuild.read_text()
+    if text.count('pkg: node.package,') != 1:
+        raise ValueError('Unexpected Arborist binary links')
+    rebuild.write_text(text.replace('pkg: node.package,',
+        "pkg: require('../../../../../native.cjs').binPackage(node),"))
     picker = npm / 'node_modules/npm-pick-manifest/lib/index.js'
     text = picker.read_text()
     anchor = 'const defaultVer = distTags[defaultTag]'

@@ -904,6 +904,16 @@ experimental API warning may appear even on a successful run.
 The [M34 QEMU results](../../../docs/node-port.md#m34-verification)
 cover the installed commands and generated project scripts.
 
+## Incremental development (M35)
+
+Run `make -j1 test-node-incremental NODE_APP_FLAGS="--kvm --chromium /path/to/chrome"`
+on Linux for [M35](../../../docs/node-port.md#incremental-development-m35).
+The new [type-aware helper](../tsgolint/PORT.md) uses the same pinned
+TypeScript sources and SDK as the compiler. The registry image pairs
+it with the verified public npm launcher. The workspaces exercise
+watch mode, language server requests, type-aware lint, production
+builds and Vite updates. Omit Chromium for guest and HTTP checks only.
+
 ## Upstream
 
 - Project: Node.js

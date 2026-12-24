@@ -24,6 +24,9 @@ if (existsSync('config/package.json')) {
 } else {
   assert(!existsSync('config/package-lock.json'))
   const root = { name: 'typed-frontends', private: true, workspaces: ['typed', 'react-app'] }
+  if (process.argv[2] === '--incremental') {
+    root.devDependencies = { 'oxlint-tsgolint': '7.1.2000' }
+  }
   writeFileSync('package.json', JSON.stringify(root, null, 2) + '\n')
   console.log('Fresh workspaces without lockfiles or overrides')
 }

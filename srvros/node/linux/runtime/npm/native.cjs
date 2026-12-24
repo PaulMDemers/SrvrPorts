@@ -52,6 +52,10 @@ module.exports = async function installNative (node, extracted) {
     const key = 'function resolvePlatformPackageJson(fromPackageJsonPath, name) {'
     await replace(node.path, 'lib/getExePath.js', key, key +
       '\n        if (name === "@typescript/typescript-srvros-x64") return path.join(path.dirname(fromPackageJsonPath), "srvros", "package.json");')
+  } else if (client === 'oxlint-tsgolint') {
+    await replace(node.path, 'bin/tsgolint.js',
+      "`@oxlint-tsgolint/${process.platform}-${process.arch}/tsgolint${process.platform === 'win32' ? '.exe' : ''}`",
+      "'../srvros'")
   } else if (client === 'oxlint') {
     const key = 'else if (process.platform === "android") {'
     await replace(node.path, 'dist/bindings.js', key,
@@ -73,6 +77,17 @@ module.exports = async function installNative (node, extracted) {
     await replace(node.path, 'dist/native.js', 'const localName = ',
       "const localName = platform === 'srvros' ? '../srvros' : ")
   }
+}
+
+// Avoid another Node runtime between Oxlint's protocol pipes and Go.
+// Only change bin-links' input for this exact public tarball. Keep the
+// adapted JS entry available to callers that launch it explicitly.
+module.exports.binPackage = function binPackage (node) {
+  const pkg = node.package
+  if (pkg.name !== 'oxlint-tsgolint' || !providers.some(p =>
+    p.client === pkg.name && p.version === pkg.version &&
+    p.resolved === node.resolved && p.integrity === node.integrity)) return pkg
+  return { ...pkg, bin: { tsgolint: 'srvros/tsgolint' } }
 }
 
 // Supply a preference at npm's range-selection step only. The normal

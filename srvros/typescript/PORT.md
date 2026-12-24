@@ -40,8 +40,12 @@ The [npm adapter](../node/linux/runtime/npm/native.cjs) installs
 `@typescript/typescript-srvros-x64` inside the matching verified client.
 The client's own `tsc` launcher checks file ownership and resolves the
 native command. Run `node_modules/.bin/tsc --version` from the installed
-workspace. This profile targets the compiler CLI. Editor integration,
-watch mode and the language server are outside the verified scope.
+workspace. For watch mode run `tsc --watch --noEmit` in a project.
+Configure an LSP client to launch the installed `tsc` with
+`--lsp --stdio`. The [M35 test](../../../docs/node-port.md#incremental-development-m35)
+uses the SDK's inotify and poll interfaces, checks versioned editor
+changes over stdio and exercises project references. The SDK implements
+signal zero for the server's parent process check.
 
 ## Verification
 
@@ -54,3 +58,14 @@ The compiler rejected a bad assignment with TS2322, checked the vanilla,
 React and Vite configurations and generated both React project build
 records. The verified compiler SHA-256 was
 `ad9503e54a16f3ae73b252775f708d1c431ed96e22add4e188a7e45ef93ed0af`.
+
+### M35 verification
+
+The [Q35/KVM checks](../../../docs/node-port.md#m35-verification) used
+SrvrOS `42e501994b15447a98afe096f400e0883d17956f` and SrvrPorts
+`5c1466a6e3891fe7dafbb2075920bab943b11bf8` plus M35 changes.
+The M35 CLI SHA-256 was
+`1652fb99f7f92e9a765bf29b492355a59846ac65869c07fb1debce17dd3a870d`.
+Watch mode, incremental references and stdio requests including
+shutdown passed. The command overlay preserves the normal EOF cause
+when the language server cancels its dispatch queue on exit.

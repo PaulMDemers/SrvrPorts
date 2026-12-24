@@ -54,12 +54,12 @@ def prepare(name, repo, tag, digest, binding, *, directory=out, prefix='v', adap
     return src
 
 
-def link(name, archive, dest):
+def link(name, archive, dest, *, adapter=port / "abi.c"):
     zig = root / 'build/tooling/zig/zig'
     obj = dest / 'abi.o'
     run(zig, 'cc', '-target', 'x86_64-freestanding-none', '-ffreestanding', '-fPIC',
         '-mno-red-zone', '-O2', '-Wall', '-Werror', '-fno-stack-protector', '-fno-stack-check',
-        '-isystem', root / 'build/sysroot/srvros/include', '-c', port / 'abi.c', '-o', obj)
+        '-isystem', root / 'build/sysroot/srvros/include', '-c', adapter, '-o', obj)
     exports = dest / 'export.map'
     exports.write_text('{ global: napi_register_module_v1; local: *; };\n')
     binary = dest / f'{name}.srvros-x64.node'

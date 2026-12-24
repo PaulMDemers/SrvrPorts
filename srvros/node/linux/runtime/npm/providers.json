@@ -18,5 +18,8 @@
   },
   "oxlint": {
     "1.99.0": "sha512-0zssG4TwCY0FtIsaSfanm4t/vPwb1jMhF0b58OMvQk/gwdC+Zexe3s074qfQrIGVN1sIORH0qNONfebafe9MqA=="
+  },
+  "oxlint-tsgolint": {
+    "7.1.2000": "sha512-68l34ESlIXFn0JtCinOxbQbGQLBUW26FNXMzyNFjNdpRdHcKGuWF9hbalDC5qaZyc9X1O4Uo3pIQj76GUJIHaA=="
   }
 }

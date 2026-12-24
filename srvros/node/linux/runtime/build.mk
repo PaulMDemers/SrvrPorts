@@ -308,6 +308,7 @@ include ports/srvros/rollup/build.mk
 include ports/srvros/rolldown/build.mk
 include ports/srvros/oxlint/build.mk
 include ports/srvros/typescript/build.mk
+include ports/srvros/tsgolint/build.mk
 
 .PHONY: test-node-react
 test-node-react: node-npm-exec-image node-esbuild node-rollup $(NODE_RUNTIME_ISO)
@@ -315,7 +316,7 @@ test-node-react: node-npm-exec-image node-esbuild node-rollup $(NODE_RUNTIME_ISO
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
 
 .PHONY: node-frontend-registry-image test-node-frontend-registry
-node-frontend-registry-image: node-esbuild node-typescript node-oxlint $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(USER_SH) $(USER_ENV)
+node-frontend-registry-image: node-esbuild node-tsgolint node-oxlint $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(USER_SH) $(USER_ENV)
 	$(PYTHON) tools/node_npm_exec.py image --build $(NODE_RUNTIME_BUILD) --npm $(V8_SRC)/deps/npm \
 	    --sh $(USER_SH) --env $(USER_ENV) --app $(NODE_RUNTIME_PORT)/npm/cli --native-build build
 
@@ -336,4 +337,9 @@ test-node-rolldown: node-frontend-registry-image $(NODE_RUNTIME_ISO)
 .PHONY: test-node-typescript
 test-node-typescript: node-frontend-registry-image $(NODE_RUNTIME_ISO)
 	$(PYTHON) tools/node_react.py --typescript7 --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
+	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
+
+.PHONY: test-node-incremental
+test-node-incremental: node-frontend-registry-image $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_react.py --incremental --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)

@@ -4,6 +4,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <poll.h>
+#include <sys/inotify.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +125,7 @@ long srvdispatch(long *v) {
     case 3: return result(close(a));
     case 4: case 6: return metadata(AT_FDCWD,(void *)a,(void *)b,v[0]==6 ? AT_SYMLINK_NOFOLLOW : 0);
     case 5: return metadata(a,NULL,(void *)b,0);
+    case 7: return result(poll((struct pollfd *)a,b,c));
     case 8: return result(lseek(a,b,c));
     case 9: {
         /* Go commits/recycles anonymous reservations with MAP_FIXED. */
@@ -146,6 +149,7 @@ long srvdispatch(long *v) {
     case 39: return getpid();
     case 56: return new_thread(b,c,d,e,f);
     case 60: pthread_exit((void *)a);
+    case 62: return result(kill((int)a,(int)b));
     case 72: return result(fcntl(a,b,(int)c));
     case 79: return getcwd((void *)a,b) ? (long)strlen((void *)a)+1 : -errno;
     case 80: return result(chdir((void *)a));
@@ -168,15 +172,24 @@ long srvdispatch(long *v) {
     case 228: return result(clock_gettime(a,(void *)b));
     case 231: _exit(a);
     case 233: return result(epoll_ctl(a,b,c,(void *)d));
-    case 257: return result(openat(a,(void *)b,c & ~0x8000,d));
+    /* O_LARGEFILE and O_NOCTTY have no effect on the SDK filesystem. */
+    case 257: return result(openat(a,(void *)b,c & ~(0x8000 | 0x100),d));
     case 258: return result(mkdirat(a,(void *)b,c));
     case 262: return metadata(a,(void *)b,(void *)c,d);
     case 263: return result(unlinkat(a,(void *)b,c));
     case 267: return go_readlink(a,(void *)b,(void *)c,d);
     case 269: return (int)a==AT_FDCWD ? result(access((void *)b,c)) : -ENOSYS;
+    case 253: return result(inotify_init());
+    case 254: return result(inotify_add_watch(a,(const char *)b,c));
+    case 255: return result(inotify_rm_watch(a,b));
+    case 271: /* ppoll, as used by Go's Unix file watchers */
+        if (d && e != sizeof(sigset_t)) return -EINVAL;
+        return result(ppoll((struct pollfd *)a,b,(void *)c,(void *)d));
     case 281: return result(epoll_wait(a,(void *)b,c,d));
     case 290: return result(eventfd(a,b));
     case 291: return result(epoll_create1(a));
+    case 293: return result(pipe2((int *)a,b));
+    case 294: return result(inotify_init1(a));
     case 318: return result(getrandom((void *)a,b,c));
     default: return -ENOSYS;
     }

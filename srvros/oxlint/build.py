@@ -12,8 +12,8 @@ out = Path.cwd() / 'build/oxlint'
 
 
 def adapt(tree):
-    # The optional type-aware engine is a separate Go program. Do not
-    # bring the Linux fork/exec implementation into this SDK library.
+    # Use the SDK's spawn ABI for the optional type-aware engine.
+    shutil.copyfile(port / 'child.rs', tree / 'crates/oxc_linter/src/srvros_child.rs')
     napi.run('patch', '--batch', '-p1', '-i', port / 'cli.patch', cwd=tree)
 
 
@@ -33,7 +33,7 @@ def build():
     napi.rust.notices(src, out, napi.version)
     shutil.copyfile(src / 'LICENSE', out / 'LICENSE-oxlint')
     shutil.copyfile(src / 'THIRD-PARTY-LICENSE', out / 'LICENSE-third-party')
-    napi.link('oxlint', src / 'target' / napi.target / 'release/liboxlint.a', out)
+    napi.link('oxlint', src / 'target' / napi.target / 'release/liboxlint.a', out, adapter=port / 'abi.c')
 
 
 if __name__ == '__main__':
