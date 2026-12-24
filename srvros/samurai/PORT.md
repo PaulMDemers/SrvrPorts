@@ -11,7 +11,8 @@ At import its SHA-512 also matched the
 [Alpine package](https://raw.githubusercontent.com/alpinelinux/aports/master/main/samurai/APKBUILD).
 See LICENSE and the included samu.1 manual.
 
-The staged copy uses `/fat/bin/sh`, includes unistd.h for rename,
+`stage.py` applies `srvros.patch` with `patch -p1` on the host. The
+patched copy uses `/fat/bin/sh`, includes unistd.h for rename,
 prints signal numbers and defaults to one job to conserve guest resources.
 The allocation helpers reserve one byte for empty arrays because SrvrOS
 returns NULL for a zero-size request. A fresh .ninja_deps log begins with
@@ -42,6 +43,20 @@ through two edges, runs hello and repeats the build. Expect `SAMU_HELLO_OK`,
 a no-op rebuild and `SAMU_BUILD_OK`. The SDK needs the new libc strtok and
 `/build/sdk/bootstrap/workcc`. Linux runtime tests and a TinyCC cross-link
 passed. Guest parallelism and signal handling still need separate checks.
+
+For a live source build, unpack the verified archive into a fresh directory.
+Enter its release root and set `recipe` to the absolute path of
+`ports/srvros/samurai` on the guest. The live profile uses `/fat/bin/cc`
+and the matching archive SDK with TinyCC helpers in crt.o. The separate
+sample manifest keeps the staged developer compiler path unchanged.
+
+```sh
+/fat/bin/patch -p1 -i "$recipe/srvros.patch"
+/fat/bin/sh "$recipe/build.sh" live
+cp "$recipe/hello.c" hello.c
+cp "$recipe/build-live.ninja" build.ninja
+/fat/bin/sh "$recipe/smoke.sh"
+```
 
 The QEMU developer-volume run built the command from source and passed
 the two-edge build, executable check and no-op rebuild. Its

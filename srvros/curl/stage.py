@@ -32,7 +32,7 @@ def recipe():
     return "\n".join(lines) + "\n"
 
 
-def stage(dest: Path):
+def stage(dest: Path, *, cli=False):
     if hashlib.sha256(ARCHIVE.read_bytes()).hexdigest() != SHA256:
         raise ValueError("unexpected curl release digest")
     selected = set(UNITS) | {"COPYING"}
@@ -44,8 +44,10 @@ def stage(dest: Path):
             if ".." in name.parts:
                 raise ValueError(name)
             rel = str(name)
-            if rel not in selected and not (
-                    name.suffix == ".h" and rel.startswith(("include/curl/", "lib/"))):
+            library_header = name.suffix == ".h" and rel.startswith(("include/curl/", "lib/"))
+            command_input = (cli and rel.startswith("src/") and name.suffix in (".c", ".h")
+                             and rel not in ("src/curlinfo.c", "src/tool_hugehelp.c"))
+            if rel not in selected and not library_header and not command_input:
                 continue
             out = dest / name
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -58,10 +60,15 @@ def stage(dest: Path):
                    cwd=dest, check=True)
     shutil.copyfile(HERE / "curl_config.h", dest / "lib/curl_config.h")
     shutil.copyfile(HERE / "probe.c", dest / "probe.c")
+    if cli:
+        shutil.copyfile(HERE / "cli/main.c", dest / "main.c")
+        shutil.copyfile(HERE / "cli/build.sh", dest / "cli.sh")
     (dest / "build.sh").write_text(recipe())
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dest", type=Path)
-    stage(parser.parse_args().dest)
+    parser.add_argument("--cli", action="store_true", help="include the self-hosted curl command")
+    args = parser.parse_args()
+    stage(args.dest, cli=args.cli)

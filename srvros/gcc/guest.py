@@ -221,6 +221,23 @@ def adapt(dest):
         output.write('\nconst unsigned char executable_checksum[16] = "SrvrOS 4.2.4";\n')
 
 
+def app_script():
+    # Use the same high image base as the large developer SDK applications.
+    script = (HERE.parents[2] / 'userspace/app.ld').read_text()
+    if script.count('. = 0x500000;') != 1:
+        raise SystemExit('unexpected SrvrOS application linker script')
+    script = script.replace('. = 0x500000;', '. = 0x1000000;')
+    # BFD can put a zero-sized PT_LOAD at address zero and an unaligned
+    # file offset. SrvrOS checks page congruence even on empty segments.
+    # Keep both sections present for programs without constants or globals.
+    for name in ('rodata', 'data'):
+        marker = f'*(.{name}*)'
+        if script.count(marker) != 1:
+            raise SystemExit('unexpected application section ' + name)
+        script = script.replace(marker, marker + '\n        BYTE(0)')
+    return script
+
+
 def stage(dest):
     generated_archive = HERE / 'x86-64.tar.xz'
     if sha256(generated_archive.read_bytes()).hexdigest() != 'a08a454528e4ceb545581208fee6f956ae8e5ac56dc4749f3df8014b79e8f213':
@@ -269,8 +286,9 @@ def stage(dest):
         if not (dest / 'src' / path).is_file():
             raise SystemExit('missing source ' + path)
     for file in ('driver.c', 'support.c', 'probe.c', 'probe.cpp', 'container.cpp', 'smoke.sh',
-                 'port.sh', 'multiply.c'):
+                 'port.sh', 'multiply.c', 'gnu.sh', 'gnu.c', 'gnu.cpp', 'gnu.h'):
         (dest / file).write_bytes((HERE / file).read_bytes())
+    (dest / 'app.ld').write_text(app_script())
     adapt(dest / 'src')
     recipes(dest, groups)
 

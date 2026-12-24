@@ -19,6 +19,49 @@ without UTF-8 cursor handling, syntax highlighting, mouse, full help, undo
 or live resize. Restart nano after changing terminal size. Terminal flags
 for software flow control and extended input are absent on this SDK.
 
+## Live package
+
+Use the matching self-hosted image with `srvrports` on PATH. The package
+uses the checked-in release archive and requires no network connection.
+
+```sh
+srvrports verify nano
+srvrports install nano
+srvrports check nano
+/out/local/bin/nano --version
+```
+
+The live recipe runs the tiny build with the system compiler and tests
+the resulting editor in a PTY before installation. Expect `NANO_PTY_OK`
+and `NANO_LIVE_OK`. It installs `/out/local/bin/nano` and the GPL text at
+`/out/local/licenses/nano`. The build accepts either the full release or
+the 15 files listed in `live.files`.
+
+To repeat the PTY test after reboot, remount the writable volume at
+`/out` and run the following in the guest shell. The test starts
+`./nano`, so the current directory must contain the installed program.
+It creates and removes a temporary file in that directory.
+
+```sh
+cc -o /build/nano-pty /out/ports/srvros/nano/ptycheck.c
+cd /out/local/bin
+/build/nano-pty
+cd /build
+```
+
+Expect `NANO_PTY_OK`. For the Linux live check, provide a host build
+of the matched OS `unpack` and optionally a mapped SrvrOS cross compiler
+with an absolute SDK path.
+
+```sh
+python3 -B ports/srvros/nano/test_live.py build/foundation/unpack/unpack build/kboot/cc
+```
+
+The test compares the patched sources with the developer profile, then
+saves and reopens a file with a copy of the editor in a separate bin
+directory. Expect `NANO_LIVE_HOST_OK` and, when cross-linking the editor
+and guest PTY probe, `NANO_LIVE_CROSS_OK`.
+
 ## Checks
 
 From the OS root after building the SDK, run

@@ -157,39 +157,14 @@
          r = wrap.Resolver(subproject_dir_abs, self.coredata.wrap_mode)
          try:
              resolved = r.resolve(dirname)
---- a/mesonbuild/backend/ninjabackend.py
-+++ b/mesonbuild/backend/ninjabackend.py
-@@ -1723,7 +1723,9 @@
-             compile_only_args=' '.join(compiler.get_compile_only_args())
-         )
-         description = ' description = Compiling %s object $out.\n' % compiler.get_display_language()
--        if compiler.get_id() == 'msvc':
-+        if compiler.get_id() == 'srvros':
-+            deps = ''
-+        elif compiler.get_id() == 'msvc':
-             deps = ' deps = msvc\n'
-         else:
-             deps = ' deps = gcc\n'
-@@ -1767,7 +1769,9 @@
-             compile_only_args=' '.join(compiler.get_compile_only_args())
-         )
-         description = ' description = Precompiling header %s.\n' % '$in'
--        if compiler.get_id() == 'msvc':
-+        if compiler.get_id() == 'srvros':
-+            deps = ''
-+        elif compiler.get_id() == 'msvc':
-             deps = ' deps = msvc\n'
-         else:
-             deps = ' deps = gcc\n'
 --- a/mesonbuild/compilers/c.py
 +++ b/mesonbuild/compilers/c.py
-@@ -800,6 +800,37 @@
+@@ -800,6 +800,33 @@
          return self.compiles('int i;\n', env, extra_args=args)
  
  
 +class SrvrCCompiler(CCompiler):
-+    # The SDK driver accepts only its native include/define flags, compile,
-+    # link and output arguments. It does not write GCC dependency files.
++    # Keep CCompiler's standard -MMD -MQ -MF dependency arguments.
 +    def __init__(self, *args):
 +        super().__init__(*args)
 +        self.id = 'srvros'
@@ -213,9 +188,6 @@
 +        return []
 +
 +    def get_buildtype_linker_args(self, buildtype):
-+        return []
-+
-+    def get_dependency_gen_args(self, outtarget, outfile):
 +        return []
 +
  class ClangCCompiler(ClangCompiler, CCompiler):

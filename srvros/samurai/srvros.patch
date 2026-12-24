@@ -1,0 +1,76 @@
+--- a/build.c
++++ b/build.c
+@@ -1 +1,4 @@
++#ifndef SAMU_SHELL
++#define SAMU_SHELL "/fat/bin/sh"
++#endif
+ #define _POSIX_C_SOURCE 200809L
+@@ -291 +294 @@
+-	int fd[2];
++	int fd[2], input[2] = {-1, -1};
+@@ -293 +296 @@
+-	char *argv[] = {"/bin/sh", "-c", NULL, NULL};
++	char *argv[] = {SAMU_SHELL, "-c", NULL, NULL};
+@@ -331,2 +334,10 @@
+-		if ((errno = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0))) {
+-			warn("posix_spawn_file_actions_addopen:");
++		if (pipe(input) < 0) {
++			warn("input pipe:");
++			goto err3;
++		}
++		close(input[1]);
++		errno = posix_spawn_file_actions_adddup2(&actions, input[0], 0);
++		if (!errno && input[0] != 0)
++			errno = posix_spawn_file_actions_addclose(&actions, input[0]);
++		if (errno) {
++			warn("redirect stdin:");
+@@ -352 +363,2 @@
+-	posix_spawn_file_actions_destroy(&actions);
++	posix_spawn_file_actions_destroy(&actions);
++	if (input[0] >= 0) close(input[0]);
+@@ -361 +373,2 @@
+-	posix_spawn_file_actions_destroy(&actions);
++	posix_spawn_file_actions_destroy(&actions);
++	if (input[0] >= 0) close(input[0]);
+@@ -651 +664 @@
+-			warn("received signal: %s", strsignal(sig));
++			warn("received signal: %d", sig);
+--- a/deps.c
++++ b/deps.c
+@@ -5,2 +5,3 @@
+ #include <stdio.h>
++#include <unistd.h>
+ #include <stdlib.h>
+--- a/log.c
++++ b/log.c
+@@ -3,2 +3,3 @@
+ #include <stdio.h>
++#include <unistd.h>
+ #include <stdlib.h>
+--- a/samu.c
++++ b/samu.c
+@@ -202,14 +202,2 @@
+-	if (!buildopts.maxjobs) {
+-		long nproc = osnproc();
+-		switch (nproc) {
+-		case -1: case 0: case 1:
+-			buildopts.maxjobs = 2;
+-			break;
+-		case 2:
+-			buildopts.maxjobs = 3;
+-			break;
+-		default:
+-			buildopts.maxjobs = nproc + 2;
+-			break;
+-		}
+-	}
++	if (!buildopts.maxjobs)
++		buildopts.maxjobs = 1;
+--- a/util.c
++++ b/util.c
+@@ -52 +52 @@
+-	p = malloc(n);
++	p = malloc(n ? n : 1);
+@@ -66 +66 @@
+-	return realloc(p, n * m);
++	return realloc(p, n && m ? n * m : 1);

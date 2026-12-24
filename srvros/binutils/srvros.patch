@@ -1,0 +1,18 @@
+--- a/bfdver.h
++++ b/bfdver.h
+@@ -2,3 +2,3 @@
+-#define BFD_VERSION @bfd_version@
+-#define BFD_VERSION_STRING  @bfd_version_package@ @bfd_version_string@
+-#define REPORT_BUGS_TO @report_bugs_to@
++#define BFD_VERSION 224000000
++#define BFD_VERSION_STRING  "(GNU Binutils) " "2.24"
++#define REPORT_BUGS_TO ""
+--- a/binutils/bucomm.c
++++ b/binutils/bucomm.c
+@@ -429 +429 @@
+-	  const char *ctime_result = (const char *) ctime (&when);
++	  struct tm *date = localtime (&when);
+@@ -433 +433,2 @@
+-	  sprintf (timebuf, "%.12s %.4s", ctime_result + 4, ctime_result + 20);
++	  if (!date || !strftime (timebuf, sizeof timebuf, "%b %d %H:%M %Y", date))
++            strcpy (timebuf, "?");

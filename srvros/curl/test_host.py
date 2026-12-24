@@ -10,8 +10,8 @@ import threading
 from stage import FLAGS, UNITS, stage
 
 
-def build(work, mbed):
-    stage(work)
+def build(work, mbed, *, cli=False):
+    stage(work, cli=cli)
     flags = [arg.replace("../mbedtls/include", str(mbed / "include"))
              for arg in FLAGS.split()]
     objects = []

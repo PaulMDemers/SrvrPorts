@@ -30,13 +30,17 @@ wrapper advertising the SDK banner exercised the C backend. In an offline UEFI g
 CPython, Samurai and TinyCC for this demo. It reached `MESON_SMOKE_OK`
 and `DEVKIT_MESON_OK` and passed the reboot check.
 
-Header dependency files are disabled for this driver. Rebuild from a
-fresh directory after changing headers. Other languages, cross builds,
+The matched SDK driver supports Meson's `-MMD -MQ -MF` compiler arguments.
+Samurai imports the generated rules into `.ninja_deps` and rebuilds objects
+when their project headers change. The smoke script checks for
+`message.h` in this log and invokes Samurai a second time. Start with a
+fresh build directory when upgrading from a driver without dependency files
+or changing SDK headers. Other languages, cross builds,
 network downloads, package detection, tests and installation are outside
 the current supported set. Newer Meson project syntax may require a
 newer release.
 
 Run `python3 ports/srvros/meson/test_host.py /path/to/samu` from the
 SrvrOS root to repeat the host test. It rejects compiler flags outside
-the SDK's subset and checks that editing message.c rebuilds the program
-without recompiling main.c.
+the SDK's subset, checks a no-op build and verifies that editing
+`message.h` or `message.c` rebuilds the program without recompiling `main.c`.

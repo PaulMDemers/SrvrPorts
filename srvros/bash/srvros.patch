@@ -1,0 +1,36 @@
+--- a/subst.c
++++ b/subst.c
+@@ -6872,5 +6872,8 @@
++#if defined (JOB_CONTROL)
+ static void
+ uw_restore_pipeline (void *discard)
+ {
+   restore_pipeline ((intptr_t) discard);
+ }
++
++#endif
+--- a/builtins/read.c
++++ b/builtins/read.c
+@@ -450 +450 @@
+-      read_timeout->flags |= (edit || posixly_correct) ? SHTIMER_ALARM : SHTIMER_SELECT;
++      read_timeout->flags |= SHTIMER_SELECT;
+--- a/builtins/printf.c
++++ b/builtins/printf.c
+@@ -306 +306,3 @@
+-  mb_cur_max = MB_CUR_MAX;
++#if defined (HANDLE_MULTIBYTE)
++  mb_cur_max = MB_CUR_MAX;
++#endif
+@@ -1126 +1128 @@
+-  int temp, c;
++  int temp; char c;
+--- a/builtins/set.c
++++ b/builtins/set.c
+@@ -108 +107,0 @@
+-  { "pipefail",  '\0', &pipefail_opt, (setopt_set_func_t *)NULL, (setopt_get_func_t *)NULL  },
+--- a/builtins/builtins.c
++++ b/builtins/builtins.c
+@@ -1119,3 +1118,0 @@
+-              pipefail     the return value of a pipeline is the status of\n\
+-                           the last command to exit with a non-zero status,\n\
+-                           or zero if no command exited with a non-zero status\n\

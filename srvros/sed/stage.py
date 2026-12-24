@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 
@@ -29,28 +30,9 @@ def stage(dest):
             if not member.isfile() or name not in FILES:
                 continue
             data = archive.extractfile(member).read()
-            if name == 'lib/regex.c':
-                # Always use the bundled regex engine, even with SDK paths first.
-                data = data.replace(b'#include <regex.h>', b'#include "regex.h"')
-            elif name == 'lib/regex_internal.c':
-                # Empty DFA node sets still require storage. GNU regex
-                # diagnoses SrvrOS malloc(0) returning NULL as exhaustion.
-                data = data.replace(b'  set->alloc = size;',
-                                    b'  if (size == 0) size = 1;\n  set->alloc = size;')
-            elif name in ('lib/getopt.c', 'sed/fmt.c'):
-                data = b'#include <string.h>\n' + data
-            elif name == 'lib/utils.c':
-                data = b'#include <unistd.h>\n' + data
-            elif name == 'sed/compile.c':
-                # SrvrOS stdio uses the standard default text mode.
-                data = data.replace(b'ck_fopen(cmdfile, "rt", true)',
-                                    b'ck_fopen(cmdfile, "r", true)')
-            elif name == 'sed/sed.c':
-                # Accept both modern -E and this release's -r for extended REs.
-                data = data.replace(b'SHORTOPTS "snr', b'SHORTOPTS "snEr')
-                data = data.replace(b"case 'r':", b"case 'E':\n\tcase 'r':")
             output = Path(name).name.replace('regex_.h', 'regex.h')
             (dest / output).write_bytes(data)
+    subprocess.run(['patch', '-s', '-p1', '-i', HERE / 'srvros.patch'], cwd=dest, check=True)
     for path in (HERE / 'devkit').iterdir():
         if path.is_file():
             shutil.copyfile(path, dest / path.name)

@@ -1,5 +1,5 @@
 set -e
-./gcc -O2 -o ctest probe.c
+./gcc -O2 -DEXTERNAL -o ctest probe.c multiply.c
 ./ctest
 ./g++ -O2 -o cpptest probe.cpp
 ./cpptest
