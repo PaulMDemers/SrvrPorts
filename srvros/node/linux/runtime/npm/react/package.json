@@ -1,0 +1,18 @@
+{
+  "name": "srvros-typed-frontends",
+  "private": true,
+  "workspaces": ["typed", "react-app"],
+  "overrides": {
+    "rollup": "4.40.2",
+    "esbuild": "0.25.12",
+    "vite": "6.3.5",
+    "typescript": "5.8.3",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "@vitejs/plugin-react": "4.4.1",
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "typescript-eslint": "8.30.1",
+    "eslint": "9.25.0"
+  }
+}

@@ -11,6 +11,17 @@
 void *__srvros_cxx_export(const char *symbol) {
     EXPORT(__gxx_personality_v0);
     EXPORT(_Unwind_Resume);
+    EXPORT(_Unwind_Backtrace);
+    EXPORT(_Unwind_FindEnclosingFunction);
+    EXPORT(_Unwind_GetCFA);
+    EXPORT(_Unwind_GetDataRelBase);
+    EXPORT(_Unwind_GetIP);
+    EXPORT(_Unwind_GetIPInfo);
+    EXPORT(_Unwind_GetLanguageSpecificData);
+    EXPORT(_Unwind_GetRegionStart);
+    EXPORT(_Unwind_GetTextRelBase);
+    EXPORT(_Unwind_SetGR);
+    EXPORT(_Unwind_SetIP);
     EXPORT(__cxa_allocate_exception);
     EXPORT(__cxa_free_exception);
     EXPORT(__cxa_throw);

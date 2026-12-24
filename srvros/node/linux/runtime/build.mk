@@ -303,3 +303,10 @@ node-vite-image: node-esbuild $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME
 test-node-vite: node-vite-image $(NODE_RUNTIME_ISO)
 	$(PYTHON) tools/node_vite.py --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
 	    --app $(NODE_RUNTIME_PORT)/npm/frontend $(NODE_APP_FLAGS)
+
+include ports/srvros/rollup/build.mk
+
+.PHONY: test-node-react
+test-node-react: node-npm-exec-image node-esbuild node-rollup $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_react.py --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
+	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)

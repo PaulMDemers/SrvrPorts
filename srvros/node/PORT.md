@@ -799,6 +799,24 @@ on the M27 base revisions with local M29 changes reached 349 MiB
 resident in one Node process. Both projects passed development, build
 and preview checks including Chromium rendering.
 
+## Native Rollup, React and TypeScript (M30)
+
+Run `make -j2 test-node-react NODE_APP_FLAGS=--kvm` from SrvrOS on
+Linux. The [M30 guide](../../../docs/node-port.md#native-rollup-react-and-typescript-m30)
+covers installation, the development servers, browser checks and
+production builds. The [native Rollup port](../rollup/PORT.md) and
+esbuild are installed as private optional SrvrOS x64 packages.
+[Staging npm](linux/runtime/npm/stage.py) adds SrvrOS libc detection
+and bounds concurrent tar extraction. Use the matched SDK loader and
+kernel with the larger ext2 tree limit. The [workspace](linux/runtime/npm/react/package.json)
+pins Vite 6.3.5, React 19.1.0 and TypeScript 5.8.3.
+
+[M30 verification](../../../docs/node-port.md#m30-verification) used
+SrvrOS `4a2054fe0c05e4dbb89b72c2be725a12c57c1c88` and SrvrPorts
+`0f969841aa8f91b3e1f9424e9af6fce0bb72d27b` with local M30 changes.
+Q35/KVM installed 189 packages, rebooted, ran both generated projects'
+dev, build and preview scripts, and passed the HTTP and Chromium checks.
+
 ## Upstream
 
 - Project: Node.js

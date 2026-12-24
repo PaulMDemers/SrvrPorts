@@ -18,6 +18,7 @@ void *srvros_dl_export(const char *name) {
     EXPORT(_ZNSt3__112__next_primeEm)
     EXPORT(_ZNSt3__19to_stringEi)
     EXPORT(ceilf)
+    EXPORT(log2)
     EXPORT(remove)
     #undef EXPORT
     return 0;
