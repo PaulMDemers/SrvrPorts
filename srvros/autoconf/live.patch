@@ -1,0 +1,133 @@
+--- a/lib/autom4te.in
++++ b/lib/autom4te.in
+@@ -118 +118 @@
+-args: --prepend-include '@pkgdatadir@'
++args: --prepend-include '/out/local/share/autoconf/lib'
+@@ -145 +145 @@
+-args: --prepend-include '@pkgdatadir@'
++args: --prepend-include '/out/local/share/autoconf/lib'
+@@ -159 +159 @@
+-args: --prepend-include '@pkgdatadir@'
++args: --prepend-include '/out/local/share/autoconf/lib'
+@@ -171 +171 @@
+-args: --prepend-include '@pkgdatadir@'
++args: --prepend-include '/out/local/share/autoconf/lib'
+--- a/lib/version.in
++++ b/lib/version.in
+@@ -2 +2 @@
+-# @configure_input@
++# SrvrOS static SDK
+@@ -6,7 +6,7 @@
+-m4_define([m4_PACKAGE_NAME],      [@PACKAGE_NAME@])
+-m4_define([m4_PACKAGE_TARNAME],   [@PACKAGE_TARNAME@])
+-m4_define([m4_PACKAGE_VERSION],   [@PACKAGE_VERSION@])
+-m4_define([m4_PACKAGE_STRING],    [@PACKAGE_STRING@])
+-m4_define([m4_PACKAGE_BUGREPORT], [@PACKAGE_BUGREPORT@])
+-m4_define([m4_PACKAGE_URL],       [@PACKAGE_URL@])
+-m4_define([m4_PACKAGE_YEAR],      [@RELEASE_YEAR@])
++m4_define([m4_PACKAGE_NAME],      [GNU Autoconf])
++m4_define([m4_PACKAGE_TARNAME],   [autoconf])
++m4_define([m4_PACKAGE_VERSION],   [2.72])
++m4_define([m4_PACKAGE_STRING],    [GNU Autoconf 2.72])
++m4_define([m4_PACKAGE_BUGREPORT], [bug-autoconf@gnu.org])
++m4_define([m4_PACKAGE_URL],       [https://www.gnu.org/software/autoconf/])
++m4_define([m4_PACKAGE_YEAR],      [2023])
+--- a/bin/autoconf.in
++++ b/bin/autoconf.in
+@@ -1 +1 @@
+-#! @PERL@
++#! /out/local/bin/perl
+@@ -3,3 +3,3 @@
+-# @configure_input@
+-
+-eval 'case $# in 0) exec @PERL@ -S "$0";; *) exec @PERL@ -S "$0" "$@";; esac'
++# SrvrOS static SDK
++
++eval 'case $# in 0) exec /out/local/bin/perl -S "$0";; *) exec /out/local/bin/perl -S "$0" "$@";; esac'
+@@ -32 +32 @@
+-  my $pkgdatadir = $ENV{'autom4te_perllibdir'} || '@pkgdatadir@';
++  my $pkgdatadir = $ENV{'autom4te_perllibdir'} || '/out/local/share/autoconf/lib';
+@@ -39 +39 @@
+-  $ENV{'SHELL'} = '@SHELL@' if ($^O eq 'dos');
++  $ENV{'SHELL'} = '/out/local/bin/dash' if ($^O eq 'dos');
+@@ -47,2 +47,2 @@
+-my $autom4te = $ENV{'AUTOM4TE'} || '@bindir@/@autom4te-name@';
+-my $trailer_m4 = $ENV{'trailer_m4'} || '@pkgdatadir@/autoconf/trailer.m4';
++my $autom4te = $ENV{'AUTOM4TE'} || '/out/local/bin/autom4te';
++my $trailer_m4 = $ENV{'trailer_m4'} || '/out/local/share/autoconf/lib/autoconf/trailer.m4';
+@@ -90,2 +90,2 @@
+-$version = "autoconf (@PACKAGE_NAME@) @VERSION@
+-Copyright (C) @RELEASE_YEAR@ Free Software Foundation, Inc.
++$version = "autoconf (GNU Autoconf) 2.72
++Copyright (C) 2023 Free Software Foundation, Inc.
+--- a/bin/autoheader.in
++++ b/bin/autoheader.in
+@@ -1 +1 @@
+-#! @PERL@
++#! /out/local/bin/perl
+@@ -3,3 +3,3 @@
+-# @configure_input@
+-
+-eval 'case $# in 0) exec @PERL@ -S "$0";; *) exec @PERL@ -S "$0" "$@";; esac'
++# SrvrOS static SDK
++
++eval 'case $# in 0) exec /out/local/bin/perl -S "$0";; *) exec /out/local/bin/perl -S "$0" "$@";; esac'
+@@ -35 +35 @@
+-  my $pkgdatadir = $ENV{'autom4te_perllibdir'} || '@pkgdatadir@';
++  my $pkgdatadir = $ENV{'autom4te_perllibdir'} || '/out/local/share/autoconf/lib';
+@@ -42 +42 @@
+-  $ENV{'SHELL'} = '@SHELL@' if ($^O eq 'dos');
++  $ENV{'SHELL'} = '/out/local/bin/dash' if ($^O eq 'dos');
+@@ -57 +57 @@
+-my $autom4te = $ENV{'AUTOM4TE'} || '@bindir@/@autom4te-name@';
++my $autom4te = $ENV{'AUTOM4TE'} || '/out/local/bin/autom4te';
+@@ -94,2 +94,2 @@
+-$version = "autoheader (@PACKAGE_NAME@) @VERSION@
+-Copyright (C) @RELEASE_YEAR@ Free Software Foundation, Inc.
++$version = "autoheader (GNU Autoconf) 2.72
++Copyright (C) 2023 Free Software Foundation, Inc.
+--- a/bin/autom4te.in
++++ b/bin/autom4te.in
+@@ -1 +1 @@
+-#! @PERL@
++#! /out/local/bin/perl
+@@ -3,3 +3,3 @@
+-# @configure_input@
+-
+-eval 'case $# in 0) exec @PERL@ -S "$0";; *) exec @PERL@ -S "$0" "$@";; esac'
++# SrvrOS static SDK
++
++eval 'case $# in 0) exec /out/local/bin/perl -S "$0";; *) exec /out/local/bin/perl -S "$0" "$@";; esac'
+@@ -31 +31 @@
+-  my $pkgdatadir = $ENV{'autom4te_perllibdir'} || '@pkgdatadir@';
++  my $pkgdatadir = $ENV{'autom4te_perllibdir'} || '/out/local/share/autoconf/lib';
+@@ -38 +38 @@
+-  $ENV{'SHELL'} = '@SHELL@' if ($^O eq 'dos');
++  $ENV{'SHELL'} = '/out/local/bin/dash' if ($^O eq 'dos');
+@@ -51 +51 @@
+-my $pkgdatadir = $ENV{'AC_MACRODIR'} || '@pkgdatadir@';
++my $pkgdatadir = $ENV{'AC_MACRODIR'} || '/out/local/share/autoconf/lib';
+@@ -72 +72 @@
+-my $flock_implemented = '@PERL_FLOCK@';
++my $flock_implemented = 'no';
+@@ -94 +94 @@
+-my $m4 = $ENV{"M4"} || '@M4@';
++my $m4 = $ENV{"M4"} || '/out/local/bin/m4';
+@@ -212 +212 @@
+-$version = "autom4te (@PACKAGE_NAME@) @VERSION@\n"
++$version = "autom4te (GNU Autoconf) 2.72\n"
+@@ -215 +215 @@
+-  . "\nCopyright (C) @RELEASE_YEAR@ Free Software Foundation, Inc.
++  . "\nCopyright (C) 2023 Free Software Foundation, Inc.
+@@ -522 +522 @@
+-  xsystem ("$m4 @M4_GNU@"
++  xsystem ("$m4 --gnu"
+@@ -526 +526 @@
+-	   . " @M4_DEBUGFILE@=" . shell_quote ("$tcache" . $req->id . "t")
++	   . " --error-output=" . shell_quote ("$tcache" . $req->id . "t")
+@@ -1086 +1086 @@
+-      && Autom4te::C4che->good_version ($icache_file, '@VERSION@'));
++      && Autom4te::C4che->good_version ($icache_file, '2.72'));
+@@ -1153 +1153 @@
+-Autom4te::C4che->save ($icache_file, '@VERSION@');
++Autom4te::C4che->save ($icache_file, '2.72');

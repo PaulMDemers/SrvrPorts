@@ -1,10 +1,6 @@
 """Stage upstream Ninja 1.7.2 for the SrvrOS C++98 developer volume."""
-import hashlib
 from pathlib import Path
-import shutil
-import subprocess
 import sys
-import tarfile
 
 HERE = Path(__file__).resolve().parent
 NAME = 'ninja-1.7.2'
@@ -19,8 +15,9 @@ UNITS = (
 ).split()
 
 
-def recipe(dest):
-    sdk = '/devkit/sdk/bin'
+def recipe(dest, live=False):
+    sdk = '../gcc/build' if live else '/devkit/sdk/bin'
+    cc = '/fat/bin/cc' if live else sdk + '/cc'
     lines = ['set -e', f'{sdk}/gcc -std=gnu99 -Isrc -c -o getopt.o src/getopt.c']
     objects = []
     for unit in UNITS:
@@ -33,15 +30,25 @@ def recipe(dest):
     for i in range(0, len(objects), 7):
         group = f'part{i}.o'
         groups.append(group)
-        lines.append(f'{sdk}/cc -r -o {group} ' + ' '.join(objects[i:i + 7]))
+        members = ' '.join(objects[i:i + 7])
+        lines.append(f'{cc} -r -o {group} ' + members)
+        if live:
+            lines.append('rm ' + members)
     lines.append(f'{sdk}/g++ -nostdlib++ -o ninja getopt.o ' +
                  ' '.join(groups) + ' ../uclibcxx/libuclibcxx.a')
+    if live:
+        lines.append('rm getopt.o ' + ' '.join(groups))
     if any(len(line) >= 256 or len(line.split()) > 16 for line in lines):
         raise ValueError('guest command size exceeded')
     (dest / 'build.sh').write_text('\n'.join(lines) + '\n')
 
 
 def stage(dest):
+    import hashlib
+    import shutil
+    import subprocess
+    import tarfile
+
     if hashlib.sha256(SOURCE.read_bytes()).hexdigest() != SHA256:
         raise ValueError('unexpected Ninja release archive digest')
     (dest / 'src').mkdir(parents=True, exist_ok=True)
@@ -65,4 +72,7 @@ def stage(dest):
 
 
 if __name__ == '__main__':
-    stage(Path(sys.argv[1]).resolve())
+    if sys.argv[1:] == ['--live']:
+        recipe(Path.cwd(), live=True)
+    else:
+        stage(Path(sys.argv[1]).resolve())

@@ -1,0 +1,70 @@
+set -e
+cc=cc
+$cc -o generate generate_uudmap.c
+./generate uudmap.h bitcount.h mg_data.h
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o av.o av.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o builtin.o builtin.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o caretx.o caretx.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o class.o class.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o deb.o deb.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o doio.o doio.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o doop.o doop.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o dquote.o dquote.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o dump.o dump.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o workglobals.o workglobals.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o globals.o globals.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o gv.o gv.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o hv.o hv.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o keywords.o keywords.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o locale.o locale.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o mathoms.o mathoms.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o mg.o mg.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o mro_core.o mro_core.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o numeric.o numeric.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o op.o op.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o pad.o pad.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o peep.o peep.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o perl.o perl.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o perlio.o perlio.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o perly.o perly.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o pp.o pp.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o pp_ctl.o pp_ctl.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o pp_hot.o pp_hot.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o pp_pack.o pp_pack.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o pp_sort.o pp_sort.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o pp_sys.o pp_sys.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o reentr.o reentr.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o regcomp.o regcomp.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o regcomp_debug.o regcomp_debug.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o regcomp_invlist.o regcomp_invlist.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o regcomp_study.o regcomp_study.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o regcomp_trie.o regcomp_trie.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o regexec.o regexec.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o run.o run.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o scope.o scope.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o sv.o sv.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o taint.o taint.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o time64.o time64.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o toke.o toke.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o universal.o universal.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o utf8.o utf8.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o util.o util.c
+$cc -r -o core0.o av.o builtin.o caretx.o class.o deb.o doio.o doop.o dquote.o dump.o
+$cc -r -o workglobals-group.o workglobals.o gv.o hv.o keywords.o locale.o mathoms.o mg.o mro_core.o numeric.o
+$cc -r -o core1.o globals.o gv.o hv.o keywords.o locale.o mathoms.o mg.o mro_core.o numeric.o
+$cc -r -o core2.o op.o pad.o peep.o perl.o perlio.o perly.o pp.o pp_ctl.o pp_hot.o
+$cc -r -o core3.o pp_pack.o pp_sort.o pp_sys.o reentr.o regcomp.o regcomp_debug.o regcomp_invlist.o regcomp_study.o regcomp_trie.o
+$cc -r -o core4.o regexec.o run.o scope.o sv.o taint.o time64.o toke.o universal.o utf8.o
+$cc -r -o core5.o util.o
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -o miniperl miniperlmain.c core0.o workglobals-group.o core2.o core3.o core4.o core5.o /build/devkit-alloc.o
+echo MINIPERL_BUILT
+./miniperl -Ilib bootstrap.pl
+./miniperl -Ilib -I. configpm --no-glossary
+./miniperl -Ilib Fcntl.PL
+./miniperl -Ilib Glob.PL
+sh regenerate-xs.sh
+$cc -I. -DNO_MATHOMS -r -o extensions.o regenerated/Fcntl.c regenerated/ListUtil.c regenerated/IO.c regenerated/Glob.c bsd_glob.c
+$cc -DPERL_CORE -DPERL_IS_MINIPERL -DNO_MATHOMS -I. -c -o perlmain.o perlmain.c
+$cc -o workperl perlmain.o extensions.o core0.o workglobals-group.o core2.o core3.o core4.o core5.o /build/devkit-alloc.o
+$cc -o perl perlmain.o extensions.o core0.o core1.o core2.o core3.o core4.o core5.o /build/devkit-alloc.o
+echo PERL_BUILT

@@ -33,7 +33,7 @@ def selection():
     return files
 
 
-def configure(dest):
+def configure(dest, sdk_include=None):
     root = dest / 'cxx'
     p = root / 'bits/c++config.h'
     data = p.read_text()
@@ -75,7 +75,7 @@ typedef unsigned long uint64_t;''')
     # GCC 4.2's C frontend predates C11's identical typedef redeclarations.
     # Use guards inside private copies of the SDK headers, including when
     # the user includes them in a different order.
-    sdk_include = Path(__file__).resolve().parents[3] / 'userspace/lib/include'
+    sdk_include = sdk_include or Path(__file__).resolve().parents[3] / 'userspace/lib/include'
     for name in ('locale.h', 'time.h', 'wchar.h', 'string.h', 'ctype.h'):
         text = (sdk_include / name).read_text()
         text = text.replace('typedef struct srvros_locale *locale_t;', '''#ifndef SRV_GCC_LOCALE_T

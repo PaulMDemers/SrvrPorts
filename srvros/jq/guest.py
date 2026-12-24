@@ -16,27 +16,7 @@ for name in ('COPYING', 'AUTHORS'):
     shutil.copyfile(src / name, dest / name)
 for name in ('libgen.h', 'entropy.c', 'dirname.c'):
     shutil.copyfile(here / name, dest / name)
-(dest / 'config.h').write_text((here / 'config.h').read_text() + '''#ifdef __TINYC__
-#ifndef __builtin_nanf
-#define __builtin_nanf(x) ((union { unsigned bits; float value; }){0x7fc00000U}).value
-#endif
-#ifndef __builtin_huge_valf
-#define __builtin_huge_valf() ((union { unsigned bits; float value; }){0x7f800000U}).value
-#endif
-#include <stdint.h>
-#ifndef INTMAX_MIN
-#define INTMAX_MIN INT64_MIN
-#define INTMAX_MAX INT64_MAX
-#endif
-#ifndef __PTRDIFF_MAX__
-#define __PTRDIFF_MAX__ INT64_MAX
-#endif
-#include <math.h>
-#include <float.h>
-#undef isnormal
-#define isnormal(n) (isfinite(n) && ((n)>=DBL_MIN || (n)<=-DBL_MIN))
-#endif
-''')
+shutil.copyfile(here / 'config.h', dest / 'config.h')
 for folder in ('src', 'vendor/decNumber'):
     (dest / folder).mkdir(exist_ok=True, parents=True)
     for header in (src / folder).glob('*.h'):

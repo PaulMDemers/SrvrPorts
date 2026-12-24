@@ -24,3 +24,13 @@ and failed during parser generation even though `byacc -V` succeeded.
 To check the staged sources on a Linux host use the host CC and Awk test in
 `sh ports/srvros/awk/test-guest-stage.sh`. Generated parsers require a
 separate compilation step.
+
+## Live source package
+
+Run `srvrports install byacc` after bootstrapping the live package
+manager. The [catalog](../portkit/PORT.md) checks the vendored files.
+The build applies the same output-error changes as the offline recipe
+and links the developer heap from the matched SrvrOS checkout. It
+generates and runs a parser from `smoke.y` before installing
+`/out/local/bin/byacc` and its license. Expect `BYACC_LIVE_OK`.
+The [Awk recipe](../awk/PORT.md) also exercises a large grammar.

@@ -39,6 +39,17 @@ TEMP_FILES = r'''
 #include <string.h>
 #include <unistd.h>
 pid_t getpid(void) { return 42; }
+int __real_open(const char *, int, mode_t);
+int __wrap_open(const char *path, int flags, mode_t mode) {
+    static int injected;
+    const char *fail = getenv("FAIL_OPEN");
+    if (fail && !injected && !strcmp(path, fail)) {
+        injected = 1;
+        errno = EIO;
+        return -1;
+    }
+    return __real_open(path, flags, mode);
+}
 int mkstemp(char *path) {
     char *suffix = path + strlen(path) - 6;
     for (int i = 0; i < 10000; ++i) {
@@ -71,7 +82,7 @@ def check(root, cwd):
         path.write_text(RECORDER)
         path.chmod(0o755)
     subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-o', tools / 'gcc',
-                    HERE / 'driver.c', '-Wl,--wrap=close,--wrap=unlink', '-x', 'c', '-'],
+                    HERE / 'driver.c', '-Wl,--wrap=open,--wrap=close,--wrap=unlink', '-x', 'c', '-'],
                    input=TEMP_FILES, text=True, check=True)
     (tools / 'g++').hardlink_to(tools / 'gcc')
     env = dict(os.environ, SRVROS_GCC_ROOT=str(root), SRVROS_INCLUDE=str(root / 'sdk'),
@@ -119,6 +130,21 @@ def check(root, cwd):
         proc = subprocess.run([tools / 'gcc', *options, '-o', 'broken', 'one.c'], cwd=cwd,
                               env=dict(env, FAIL_CLOSE='1', LC_ALL='C'), capture_output=True)
         assert proc.returncode == 1 and b'Input/output error' in proc.stderr, proc
+        expected = b'output broken.000000' if options else b'assembly broken.005376.s'
+        assert b'close temporary ' + expected in proc.stderr and b'errno=5' in proc.stderr, proc
+        assert not list(cwd.glob('broken*'))
+    # Inject one EIO only. A retry would succeed and mask the failure.
+    for options, op, kind, filename in (
+        ([], 'open', 'assembly', 'broken.005376.s'),
+        (['-fuse-ld=bfd'], 'mkstemp', 'output', 'broken.000000'),
+        (['-fuse-ld=bfd'], 'open', 'object', 'broken.005377.o'),
+        (['-c', '-MD'], 'mkstemp', 'dependencies', 'broken.d.000000'),
+    ):
+        proc = subprocess.run([tools / 'gcc', *options, '-o', 'broken', 'one.c'], cwd=cwd,
+                              env=dict(env, FAIL_OPEN=filename, LC_ALL='C'), text=True,
+                              capture_output=True)
+        assert proc.returncode == 1 and 'errno=5' in proc.stderr, proc
+        assert f'{op} temporary {kind} {filename}: Input/output error' in proc.stderr, proc
         assert not list(cwd.glob('broken*'))
     _, calls = run('g++', 'other.o')
     assert calls[0][-1] == str(root / 'support.o')
@@ -166,7 +192,17 @@ def check(root, cwd):
     assert (cwd / 'a.out').read_text() == 'gld' and not list(cwd.glob('a.out.*'))
     _, (link,) = run('g++', bfd, '-nostdlib', 'other.o')
     assert link[8:] == ['other.o', '-L' + str(root / 'lib')]
-    for options in [('-MMD',), ('-MP', '-c'), ('-MF', 'bad', '-c'),
+    _, (front, gas, shared) = run('g++', bfd, '-shared', '-o', './consumer.so', 'two.cpp', 'lib.so')
+    assert '-fPIC' in front and gas[0] == str(tools / 'gas')
+    assert shared[shared.index('-soname') + 1] == 'consumer.so'
+    assert shared[-2:] == [gas[3], 'lib.so']
+    assert '-shared' in shared and '--hash-style=sysv' in shared
+    assert '-static' not in shared and '-T' not in shared and '--start-group' not in shared
+    assert not any(x.endswith('crt.o') or x.endswith('support.o') for x in shared)
+    for options in [('-shared',), ('-fPIC',), (bfd, 'lib.so'), (bfd, '-shared', '-o', 'x.so', '-c'),
+                    (bfd, '-shared', '-o', 'x.so', '-static'), (bfd, '-shared'),
+                    (bfd, '-shared', '-o', 'invalid name.so'),
+                    ('-MMD',), ('-MP', '-c'), ('-MF', 'bad', '-c'),
                     ('-g', '-c'), ('-MMD', '-c', '-MTa', '-MQb')]:
         assert not run('gcc', *options, 'one.c', status=2)[1]
     for path in ('one.c', './one.o', '.'):
@@ -181,6 +217,55 @@ def check(root, cwd):
     run('gcc', bfd, 'one.c', '-o', 'combined', fail='gld', status=23)
     assert (cwd / 'combined').read_text() == 'cc' and not list(cwd.glob('combined.*'))
     assert (cwd / 'one.c').read_text() == 'preserve'
+
+
+def check_live(root, cwd):
+    # Install recorder tools under the live paths. No compiler environment
+    # variables or developer SDK are required for either link mode.
+    prefix = root / 'out/local'
+    gcc = prefix / 'lib/gcc'
+    helpers = prefix / 'libexec/gcc'
+    sdk = root / 'fat/sdk'
+    cc = root / 'fat/bin/cc'
+    tools = prefix / 'bin'
+    for path in (helpers / 'cc1', helpers / 'cc1plus', tools / 'gas', tools / 'gld', cc):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(RECORDER)
+        path.chmod(0o755)
+    subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', '-DSRVRPORTS',
+                    f'-DSRVROS_FS_ROOT="{root}"', '-o', tools / 'gcc', HERE / 'driver.c'],
+                   check=True)
+    (tools / 'g++').hardlink_to(tools / 'gcc')
+    assert b'/devkit/' not in (tools / 'gcc').read_bytes()
+    env = {k: v for k, v in os.environ.items() if not k.startswith('SRVROS_')}
+    trace = cwd / 'trace'
+
+    def run(*args, **overrides):
+        trace.write_text('')
+        subprocess.run([tools / args[0], *args[1:]], cwd=cwd, env=dict(env, **overrides),
+                       check=True)
+        return [json.loads(line) for line in trace.read_text().splitlines()]
+
+    front, second, link = run('gcc', 'one.c', 'two.cpp', '-o', 'live')
+    assert front[0] == str(helpers / 'cc1') and second[0] == str(helpers / 'cc1plus')
+    assert front.count('-I' + str(sdk / 'include')) == 1
+    assert '-I' + str(gcc / 'cxx') in second and '-I' + str(gcc / 'include') in front
+    assert link == [str(cc), '-o', 'live', front[-2], second[-2]]
+    front, assemble, link = run('g++', '-fuse-ld=bfd', 'two.cpp', '-o', 'live')
+    assert assemble[0] == str(tools / 'gas') and link[0] == str(tools / 'gld')
+    assert link[5] == str(gcc / 'app.ld')
+    assert link[8:] == [str(sdk / 'lib/crt.o'), assemble[3], str(gcc / 'support.o'),
+                        '-L' + str(sdk / 'lib'), '--start-group',
+                        str(sdk / 'lib/libsrvrui.a'), str(sdk / 'lib/libc.a'), '--end-group']
+    # Test before installation, with the front ends in a build directory.
+    staged = root / 'stage'
+    helpers.rename(staged)
+    front, link = run('g++', 'two.cpp', '-o', 'live', SRVROS_GCC_ROOT=str(staged))
+    assert front[0] == str(staged / 'cc1plus') and '-I' + str(staged / 'cxx') in front
+    assert link[-1] == str(staged / 'support.o')
+    front, _ = run('gcc', '-c', '-MMD', 'one.c', SRVROS_GCC_ROOT=str(staged))
+    assert front.count(str(sdk / 'include')) == 1
+    assert not list(cwd.glob('live.*'))
 
 
 def check_marker(root):
@@ -263,5 +348,6 @@ if __name__ == '__main__':
         cwd = root / 'project'
         cwd.mkdir()
         check(root, cwd)
+        check_live(root, cwd)
         check_marker(root)
     print('GCC driver and tree marker checks passed')

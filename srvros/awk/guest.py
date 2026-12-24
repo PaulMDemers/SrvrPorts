@@ -13,11 +13,7 @@ dest = Path(sys.argv[1]).resolve()
 prepare_sources(src, dest)
 shutil.copyfile(src / 'LICENSE', dest / 'LICENSE')
 shutil.copyfile(here / 'compat.c', dest / 'compat.c')
-(dest / 'config.h').write_text((here / 'config.h').read_text() + '''
-#if defined(__TINYC__) && !defined(__builtin_signbit)
-#define __builtin_signbit(x) ((union { double value; unsigned long bits; }){(x)}.bits >> 63)
-#endif
-''')
+shutil.copyfile(here / 'config.h', dest / 'config.h')
 for name in FILES:
     if name.endswith('.c'):
         c = dest / name

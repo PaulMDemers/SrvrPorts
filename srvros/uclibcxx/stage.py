@@ -1,10 +1,6 @@
 """Verify and stage the uClibc++ narrow-stream, C++98 static library."""
-import argparse
-import hashlib
 from pathlib import Path
-import shutil
-import subprocess
-import tarfile
+import sys
 
 HERE = Path(__file__).resolve().parent
 UPSTREAM = HERE.parents[1] / "upstream/uclibcxx"
@@ -21,6 +17,11 @@ EXCLUDE = {"Makefile", "Makefile.in", "complex", "valarray", "unwind-cxx.h",
 
 
 def stage(dest):
+    import hashlib
+    import shutil
+    import subprocess
+    import tarfile
+
     archive = UPSTREAM / f"{PACKAGE}.tar.xz"
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
         raise ValueError("unexpected uClibc++ release digest")
@@ -44,19 +45,31 @@ def stage(dest):
     shutil.copyfile(HERE / "system_configuration.h", dest / "include/system_configuration.h")
     for name in ("smoke.cpp", "smoke.sh"):
         shutil.copyfile(HERE / name, dest / name)
+    recipe(dest)
+
+
+def recipe(dest, live=False):
+    cxx = "../gcc/build/g++" if live else "/devkit/sdk/bin/g++"
     lines = ["set -e"]
     objects = []
     for unit in UNITS:
         obj = Path(unit).name + ".o"
         objects.append(obj)
-        lines.append(f"/devkit/sdk/bin/g++ -nostdinc++ -Iinclude -c -o {obj} src/{unit}.cpp")
+        lines.append(f"{cxx} -nostdinc++ -Iinclude -c -o {obj} src/{unit}.cpp")
     lines.append("/fat/bin/ar rcs libuclibcxx.a " + " ".join(objects))
+    if live:
+        lines.append("rm " + " ".join(objects))
     if any(len(line) >= 256 or len(line.split()) > 16 for line in lines):
         raise ValueError("native shell limits exceeded")
     (dest / "build.sh").write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--live"]:
+        recipe(Path.cwd(), live=True)
+        sys.exit(0)
+    import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dest", type=Path)
     stage(parser.parse_args().dest)

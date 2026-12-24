@@ -53,3 +53,31 @@ The QEMU developer-volume test completed with `DEVKIT_AUTOCONF_OK`.
 The frozen macro state (523,581 bytes) and generated configure script
 (73,181 bytes) matched the Linux-hosted port byte for byte. The guest
 ran configure with dash and created config.status.
+
+## Native package
+
+The live recipe uses the same verified release. Run
+`srvrports install autoconf` after the native package bootstrap. The
+driver builds Perl with Dash and sed, GNU M4 and awk with byacc. The
+recipe adapts the templates, freezes the macros, builds ELF launchers
+and checks an isolated copy before publication. The temporary installation
+uses the same list of shared files as the final receipt. Its private Perl
+can invoke the matching Dash before either tool has been installed.
+
+The installed launchers run `/out/local/bin/perl` with the scripts in
+`/out/local/share/autoconf/scripts`. Put `/out/local/bin` before
+`/fat/bin` on PATH and set `CONFIG_SHELL` and `SHELL` to
+`/out/local/bin/dash`. Use `autoconf -o configure configure.ac` followed by
+`dash ./configure`. Keep any existing M4 override pointed at
+`/out/local/bin/m4`.
+
+On the host run `python3 -B ports/srvros/autoconf/generate_live.py`
+to compare the archive selections, template changes and installation
+lists for both Autoconf and Automake with the developer recipes.
+Use `--write` after a deliberate update. The guest consumes the checked-in
+files directly. Use `python3 -B ports/srvros/autoconf/test_live.py /path/to/host-unpack`
+with a host build of the portkit unpacker to run both recipes on Linux.
+This uses system Perl, M4 and shell tools in a disposable prefix. It
+discards the private Autotools trees and uses the installed files to
+configure, build and execute the C demo again. The optional `--perl DIR`
+selects an existing Linux build with the adapted `workperl` and `lib/`.

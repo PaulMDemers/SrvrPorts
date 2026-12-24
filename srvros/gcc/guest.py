@@ -1,9 +1,7 @@
 """Prepare source-only GCC native cc1 and cc1plus builds for SrvrOS."""
-from hashlib import sha256, sha512
 from pathlib import Path
 import re
 import sys
-import tarfile
 
 sys.dont_write_bytecode = True
 import headers
@@ -17,6 +15,7 @@ PINS = {
 
 
 def vendored(component):
+    from hashlib import sha512
     file = HERE.parents[1] / 'upstream/gcc' / f'gcc-{component}-4.2.4.tar.bz2'
     if sha512(file.read_bytes()).hexdigest() != PINS[component]:
         raise SystemExit(f'GCC {component} archive mismatch')
@@ -55,9 +54,9 @@ def targets(generated):
     }
 
 
-def recipes(dest, groups):
+def recipes(dest, groups, live=False):
     # Keep below the guest shell's 256-byte lines and argument limit.
-    cc = '/build/sdk/bootstrap/workcc'
+    cc = 'cc' if live else '/build/sdk/bootstrap/workcc'
     lines = ['set -e']
     number = 0
 
@@ -94,9 +93,11 @@ def recipes(dest, groups):
         merge(objs, group)
         if group in ('c', 'cp'):
             name = 'cc1' if group == 'c' else 'cc1plus'
-            lines.append(f'{cc} -o {name} {group}.o backend.o libcpp.o libdecnumber.o libiberty.o')
+            heap = ' /build/devkit-alloc.o' if live else ''
+            lines.append(f'{cc} -o {name} {group}.o backend.o libcpp.o libdecnumber.o libiberty.o{heap}')
             lines.append(f'echo GCC_LINKED_{name}')
-    lines.extend([f'{cc} -c -o support.o support.c', f'{cc} -o gcc driver.c', f'{cc} -o g++ driver.c'])
+    driver = cc + (' -DSRVRPORTS' if live else '')
+    lines.extend([f'{cc} -c -o support.o support.c', f'{driver} -o gcc driver.c', f'{driver} -o g++ driver.c'])
     if any(len(s) >= 256 or len(s.split()) > 16 for s in lines):
         raise SystemExit('GCC build recipe exceeds guest command limits')
     (dest / 'build.sh').write_text('\n'.join(lines) + '\n')
@@ -221,9 +222,9 @@ def adapt(dest):
         output.write('\nconst unsigned char executable_checksum[16] = "SrvrOS 4.2.4";\n')
 
 
-def app_script():
+def app_script(source=None):
     # Use the same high image base as the large developer SDK applications.
-    script = (HERE.parents[2] / 'userspace/app.ld').read_text()
+    script = (source or HERE.parents[2] / 'userspace/app.ld').read_text()
     if script.count('. = 0x500000;') != 1:
         raise SystemExit('unexpected SrvrOS application linker script')
     script = script.replace('. = 0x500000;', '. = 0x1000000;')
@@ -238,13 +239,7 @@ def app_script():
     return script
 
 
-def stage(dest):
-    generated_archive = HERE / 'x86-64.tar.xz'
-    if sha256(generated_archive.read_bytes()).hexdigest() != 'a08a454528e4ceb545581208fee6f956ae8e5ac56dc4749f3df8014b79e8f213':
-        raise SystemExit('GCC generated source archive mismatch')
-    with tarfile.open(generated_archive) as archive:
-        generated = {m.name: archive.extractfile(m).read() for m in archive}
-    groups = targets(generated)
+def selection(groups):
     wanted = {f for files in groups.values() for f in files}
     wanted.add('gcc/gcov-io.c')
     includes = headers.selection()
@@ -256,6 +251,20 @@ def stage(dest):
     def selected(path):
         return (str(path) in wanted or path.name.startswith('COPYING') or
                 (str(path.parent) in header_dirs and path.suffix in ('.h', '.def')))
+
+    return wanted, includes, selected
+
+
+def stage(dest):
+    import tarfile
+    from hashlib import sha256
+    generated_archive = HERE / 'x86-64.tar.xz'
+    if sha256(generated_archive.read_bytes()).hexdigest() != 'a08a454528e4ceb545581208fee6f956ae8e5ac56dc4749f3df8014b79e8f213':
+        raise SystemExit('GCC generated source archive mismatch')
+    with tarfile.open(generated_archive) as archive:
+        generated = {m.name: archive.extractfile(m).read() for m in archive}
+    groups = targets(generated)
+    wanted, includes, selected = selection(groups)
 
     def write(path, data):
         target = dest / 'src' / path

@@ -55,3 +55,25 @@ and reboot tests. GDB identified the srvr_square symbol, printed
 its disassembly and evaluated 6 * 7. After remount, the guest
 filesystem reported zero errors and the installed ELF matched the
 program built from source.
+
+## Live source package
+
+Run `srvrports install gdb` with the live package manager. The recipe
+selects the members in `live.files` from the same verified source
+archive. SrvrOS compiles `live.c` and uses it to render BFD and JIT
+headers, expand the templates in `observer.sh` from `observer.texi`,
+and generate the initializer list and compile commands. Only the local
+trace file helpers are selected from `remote.c`. The build uses the
+developer heap and tests symbol lookup, disassembly and expression
+evaluation before installation. Expect `GDB_SCRIPT_OK 42`.
+
+Use `/out/local/bin/gdb -nx -batch -x /out/ports/srvros/gdb/smoke.gdb probe.o`
+on an object compiled from `probe.c`. The local-file restrictions above
+also apply to the live package. No target-side process control is included.
+
+To check the live source preparation on Linux, run
+`python3 -B ports/srvros/gdb/test_live.py UNPACK [CC]` from SrvrOS with
+a Linux build of the portkit unpacker and an optional archive-enabled
+TinyCC cross compiler. The test compares the selected and generated
+inputs to the original stage, checks the compile plan and runs a Linux
+build against ELF symbols and DWARF4 source lines.

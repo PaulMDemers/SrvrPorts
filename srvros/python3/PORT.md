@@ -92,3 +92,46 @@ interpreter with GNU Make and the development
 compiler and printed `Python 3.10.19` and `CPYTHON_SMOKE_OK`. The same
 interpreter configured the Meson C demo, launched compiler checks and
 produced the Ninja manifest. The development disk remounted writable.
+
+## Native package and interactive debugger
+
+From a matching single-volume checkout, bootstrap `srvrports` and run
+`srvrports install python3`. The recipe uses the vendored release, first
+building SQLite and zlib in the same temporary tree. GNU Make compiles
+159 translation units, partially links short batches and links the static
+interpreter with the development allocator. The recipe runs compression,
+archive import and SQLite write and reopen checks before installation.
+The package places `python3` in `/out/local/bin` and the selected library
+in `/out/local/lib/python3.10`. Run `srvrports check python3` to check
+the full receipt including dependencies.
+
+For a trusted Python program, use the standard debugger without adding
+any annotations. In the live shell run
+
+```sh
+/out/local/bin/python3 -B -S -m pdb /out/ports/srvros/python3/smoke.py
+```
+
+On the developer disk, substitute `/devkit/sdk/bin/python3` and
+`/devkit/sdk/python3/smoke.py`. At the prompt, use a temporary breakpoint
+on the list comprehension. The same source line is also used by its body.
+
+```text
+tbreak 9
+continue
+next
+p numbers[6] + 6
+quit
+```
+
+Expect `42` before the script creates any output files. This debugs
+Python source in the interpreter. It does not inspect native extension
+internals.
+
+From the matched host checkout run
+`python3 -B ports/srvros/python3/generate_live.py` to compare the selected
+archive inputs, adapted source and installation manifest against the
+development-disk staging rules. Use `--write` when intentionally updating
+them. The guest requires only the checked-in recipe files. See the
+[Meson package test](../meson/PORT.md#live-package) for the paired Linux
+build, debugger and receipt checks.

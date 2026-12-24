@@ -1,0 +1,50 @@
+--- a/Glob.xs
++++ b/Glob.xs
+@@ -24,1 +24,1 @@
+-#include "const-c.inc"
++#include "glob-c.inc"
+@@ -464,1 +464,1 @@
+-INCLUDE: const-xs.inc
++INCLUDE: glob-xs.inc
+--- a/IO.xs
++++ b/IO.xs
+@@ -16,1 +16,1 @@
+-#include "ppport.h"
++
+--- a/ListUtil.xs
++++ b/ListUtil.xs
+@@ -1880,1 +1880,2 @@
+-openhandle(SV *sv)
++openhandle(sv)
++    SV *sv
+--- a/dquote.c
++++ b/dquote.c
+@@ -61,1 +61,1 @@
+-        char format[] = PERL_DIAG_WARN_SYNTAX("\"\\c%c\" is more clearly written simply as \"%s\"");
++        const char *format = PERL_DIAG_WARN_SYNTAX("\"\\c%c\" is more clearly written simply as \"%s\"");
+--- a/perl.c
++++ b/perl.c
+@@ -4879,1 +4879,1 @@
+-          S_incpush(aTHX_ STR_WITH_LEN("."), 0);
++          S_incpush(aTHX_ STR_WITH_LEN(PRIVLIB_EXP), 0);
+--- a/perlmain.c
++++ b/perlmain.c
+@@ -160,1 +160,9 @@
+-    dXSUB_SYS;
++    dXSUB_SYS;
++    EXTERN_C void boot_List__Util(pTHX_ CV *);
++    EXTERN_C void boot_File__Glob(pTHX_ CV *);
++    EXTERN_C void boot_IO(pTHX_ CV *);
++    EXTERN_C void boot_Fcntl(pTHX_ CV *);
++    newXS("List::Util::bootstrap", boot_List__Util, __FILE__);
++    newXS("File::Glob::bootstrap", boot_File__Glob, __FILE__);
++    newXS("IO::bootstrap", boot_IO, __FILE__);
++    newXS("Fcntl::bootstrap", boot_Fcntl, __FILE__);
+--- a/regexec.c
++++ b/regexec.c
+@@ -8112,1 +8112,2 @@
+-
++
++        case GOSUB: /*    /(...(?1))/   /(...(?&foo))/   */
+@@ -8121,1 +8121,0 @@
+-        case GOSUB: /*    /(...(?1))/   /(...(?&foo))/   */

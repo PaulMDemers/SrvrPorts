@@ -108,3 +108,41 @@ build. In that session miniperl generated all four XS wrappers, `cmp`
 verified each byte against the reference and guest TinyCC compiled the
 regenerated sources. The resulting Perl passed the regex regression and
 static-module smoke test, ending with `DEVKIT_PERL_OK`.
+
+## Live source package
+
+From the [native package manager](../portkit/PORT.md), run
+`srvrports install perl`. The live recipe uses fresh GNU sed and Dash
+builds to apply the SDK settings to the verified release's
+`uconfig64.sh` and run `config_h.SH`. The guest builds miniperl and
+uses it to derive the Errno module from the live SDK header, extract
+the Fcntl and Glob constant generators, run `configpm` and regenerate
+the four static extension sources. Every regenerated XS translation
+unit must match its reference before compilation. The recipe links
+the developer heap to support the Autotools workload.
+
+The installed interpreter is `/out/local/bin/perl`. Its private library
+lives under `/out/local/lib/perl5` and its shell is `/out/local/bin/dash`.
+A separate temporary `workperl` uses the build's own Dash for dependent
+recipes before installation. Set `PERL5LIB` to its sibling `lib` when
+using that temporary interpreter. Only the final interpreter and its
+library and notices are installed. Look for `PERL_XS_MATCH`,
+`PERL_STATIC_OK` and `PERL_LIVE_OK`. After reboot use the following
+commands from a writable temporary directory.
+
+```sh
+export PATH=/out/local/bin:/fat/bin:/
+srvrports check perl
+cp /out/ports/srvros/perl/smoke.pl smoke.pl
+perl smoke.pl
+```
+
+To verify the source selections, path mappings, adaptations and build
+plan against the developer volume, run
+`python3 -B ports/srvros/perl/generate_live.py`. The `--write` option
+regenerates the five manifests and scripts. To exercise the recipe on
+Linux, run `python3 -B ports/srvros/perl/test_live.py UNPACK [CC]` with
+the portkit unpacker and optionally the archive-enabled SrvrOS TinyCC
+cross compiler. The Linux fixture uses host Dash, sed, GCC and libc.
+It checks generated inputs against the offline reference and executes
+the locally built Perl. Guest execution is a separate check.

@@ -121,10 +121,17 @@ git pull
 git push
 ```
 
-Fetch downloads a complete pack for the selected branch when its tip
-is missing. Git runs its strict index-pack checks and keeps the pack and
-index on disk. It updates
-the remote tracking ref and FETCH_HEAD. Pull merges by fast-forward
+Fetch skips the pack transfer when the advertised tip is already local.
+Otherwise fetch and pull make one upload-pack request with the selected
+branch's previous `refs/remotes/origin/<branch>` commit as a single
+`have`. An exact acknowledgement lets the server omit the history
+reachable from that commit. The client never offers local branches.
+It requests no thin packs and makes no extra negotiation rounds.
+If the tracking commit is unavailable or the server sends `NAK`, the
+response contains the full history. Fresh and pinned clones always
+request the full history. Git runs its strict index-pack checks and keeps
+the pack and index on disk. It updates the remote tracking ref and
+FETCH_HEAD. Pull merges by fast-forward
 only. Push requires an existing remote branch, a local descendant and
 a successful unpack and ref report from the server. A single additional
 flush after this report is accepted for GitHub. Any other trailing data
@@ -176,7 +183,14 @@ size. Discovery, push bodies and push responses retain their 16 MiB
 limit. Fetches may leave overlapping packs. Automatic repacking is
 disabled. Use only trusted repositories and servers.
 
-From the SrvrOS root run `python3 tools/test_git_https.py` for the Linux
+From the SrvrOS root run `python3 -B ports/srvros/git/test_fetch.py`
+for a small Linux loopback test. It checks the upload-pack messages and
+pack object counts, an up-to-date fetch, interrupted and rejected replies,
+fast-forward and divergent pulls, and a rewritten remote that no longer
+has the previous tip. An optional argument selects an already-built Linux
+client from this profile.
+
+Run `python3 tools/test_git_https.py` for the broader Linux
 interoperability test with host libcurl, a temporary CA and a private
 loopback Git server. It checks the local and server histories, failed
 certificate checks, credential scope and format errors, a denied write,
@@ -209,3 +223,21 @@ GDB and Python checkout blob IDs. All 11,296 working files across
 the seven repositories matched their committed blobs after shutdown.
 The guest exported a complete 208 MiB image and it passed an offline
 UEFI desktop boot in a separate VM.
+
+## Rebuilding the network client as a source package
+
+The self-hosted image already supplies Git over HTTPS. To make a separate
+copy in the live package prefix, bootstrap the matching portkit and run
+`srvrports install git` with a fresh volatile build volume. The recipe
+uses the OS's native source preparation code with `SRVRPORTS_GIT` to
+select Mbed TLS, curl, Git and the zlib inputs. The native preparer
+checks the release digests and reuses the image build's source lists
+and patches. The Git release includes symbolic links. The native selector
+only stages the files used for compilation.
+
+The new command goes to `/out/local/bin/git`. It uses the same system
+trust bundle and existing credential handling as the live client. The
+recipe checks initialization, staging and the index without a network.
+Use the network tests separately for actual GitHub access. The Linux
+cross-link check covered the trusted CA path and guest ABI. The
+`GIT_LIVE_OK` marker requires execution in the guest.

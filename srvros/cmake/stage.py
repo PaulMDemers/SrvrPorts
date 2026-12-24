@@ -1,11 +1,7 @@
 """Stage Kitware's CMake 2.8.12.2 Unix bootstrap sources for SrvrOS."""
-import argparse
-import hashlib
 from pathlib import Path
 import re
-import shutil
-import subprocess
-import tarfile
+import sys
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = "cmake-2.8.12.2"
@@ -27,9 +23,9 @@ STL_HAS___ITERATOR_CATEGORY
 """.split()
 
 
-def configure(files, dest):
+def configure(read, dest):
     # Use the release's bootstrap file lists and template expansions.
-    bootstrap = files["bootstrap"].decode()
+    bootstrap = read("bootstrap")
 
     def group(name):
         # The final KWSYS_C_SOURCES assignment selects ProcessUNIX.
@@ -42,7 +38,7 @@ def configure(files, dest):
     settings.update(NAMESPACE="cmsys", STL_HEADER_EXTRA="")
 
     def template(name, target, **extra):
-        src = files[f"Source/kwsys/{name}.in"].decode()
+        src = read(f"Source/kwsys/{name}.in")
         values = {**settings, **extra}
         text = re.sub(r"@KWSYS_([A-Z0-9_]+)@", lambda m: values[m[1]], src)
         out = dest / "cmsys" / target
@@ -63,9 +59,11 @@ def configure(files, dest):
     return units
 
 
-def recipe(dest, units):
+def recipe(dest, units, live=False):
     # Guest sh accepts at most 16 arguments on a line under 256 bytes.
     lines = ["set -e"]
+    sdk = "../gcc/build" if live else "/devkit/sdk/bin"
+    cc = "/fat/bin/cc" if live else sdk + "/cc"
     objects = []
     for i, src in enumerate(units):
         if i % 10 == 0:
@@ -83,20 +81,31 @@ def recipe(dest, units):
             flags += " -DKWSYS_CXX_HAS_SETENV=1 -DKWSYS_CXX_HAS_UNSETENV=1"
         obj = f"u{i}.o"
         objects.append(obj)
-        lines.append(f"/devkit/sdk/bin/{tool} {flags} -c -o {obj} {src}")
+        lines.append(f"{sdk}/{tool} {flags} -c -o {obj} {src}")
     groups = []
     for i in range(0, len(objects), 10):
         group = f"g{i}.o"
         groups.append(group)
-        lines.append(f"/devkit/sdk/bin/cc -r -o {group} " + " ".join(objects[i:i + 10]))
-    lines.append("/devkit/sdk/bin/cc -o cmake " + " ".join(groups)
-                 + " ../uclibcxx/libuclibcxx.a")
+        members = " ".join(objects[i:i + 10])
+        lines.append(f"{cc} -r -o {group} " + members)
+        if live:
+            lines.append("rm " + members)
+    heap = " /build/devkit-alloc.o" if live else ""
+    lines.append(f"{cc} -o cmake " + " ".join(groups)
+                 + " ../uclibcxx/libuclibcxx.a" + heap)
+    if live:
+        lines.append("rm " + " ".join(groups))
     if any(len(line) >= 256 or len(line.split()) > 16 for line in lines):
         raise ValueError("guest command size exceeded")
     (dest / "build.sh").write_text("\n".join(lines) + "\n")
 
 
 def stage(dest, archive=ARCHIVE):
+    import hashlib
+    import shutil
+    import subprocess
+    import tarfile
+
     if hashlib.sha256(archive.read_bytes()).hexdigest() != DIGEST:
         raise ValueError("unexpected CMake 2.8.12.2 release digest")
     dest.mkdir(parents=True, exist_ok=True)
@@ -113,7 +122,13 @@ def stage(dest, archive=ARCHIVE):
             ):
                 with tar.extractfile(entry) as f:
                     files[str(rel)] = f.read()
-    units = configure(files, dest)
+    templates = set()
+
+    def read(name):
+        templates.add(name)
+        return files[name].decode()
+
+    units = configure(read, dest)
     selected = set(units) | {"Copyright.txt", "Source/kwsys/Copyright.txt",
                              "Source/kwsys/kwsysPrivate.h"}
     selected.update(k for k in files if k.startswith("Modules/"))
@@ -140,9 +155,29 @@ def stage(dest, archive=ARCHIVE):
         shutil.copyfile(HERE / name, dest / name)
     shutil.copytree(HERE / "demo", dest / "demo", dirs_exist_ok=True)
     recipe(dest, units)
+    return selected | templates
+
+
+def live(dest):
+    # The live unpacker has already verified the selected release files.
+    units = configure(lambda name: (dest / name).read_text(), dest)
+    recipe(dest, units, live=True)
+    config = (HERE / "cmConfigure.h").read_text()
+    (dest / "cmConfigure.h").write_text(config.replace("/devkit/sdk/cmake", "/out/local/share/cmake-2.8"))
+    for path in ("Modules/CMakeDetermineCompilerId.cmake", "Modules/Compiler/TinyCC-C.cmake"):
+        file = dest / path
+        text = file.read_text()
+        if "/devkit/sdk/bin/cc" not in text:
+            raise ValueError("missing compiler adaptation in " + path)
+        file.write_text(text.replace("/devkit/sdk/bin/cc", "/fat/bin/cc"))
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--live"]:
+        live(Path.cwd())
+        sys.exit(0)
+    import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dest", type=Path)
     parser.add_argument("--archive", type=Path, default=ARCHIVE)
