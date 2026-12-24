@@ -30,4 +30,4 @@ $(CLANG_BUILD)/cc1.o: $(CLANG_PORT)/main.cc $(CLANG_PORT)/abi.map $(CLANG_PORT)/
 
 $(CLANG_BUILD)/clang++: $(CLANG_PORT)/abi.c $(CLANG_BUILD)/cc1.o $(USER_CRT0_OBJ) $(USER_LIB_A) $(ZLIB_OBJ) userspace/app.ld
 	$(CC) $(filter-out -mno-80387 -MMD -MP -O2 -g,$(USER_CFLAGS)) -Wno-unused-parameter -Os -c $< -o $(@D)/abi.o
-	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $(@D)/abi.o $(@D)/cc1.o $(ZLIB_OBJ) $(USER_LIB_A) -o $@
+	$(LD) $(USER_APP_LDFLAGS) --wrap=sbrk $(USER_CRT0_OBJ) $(@D)/abi.o $(@D)/cc1.o $(ZLIB_OBJ) $(USER_LIB_A) -o $@
