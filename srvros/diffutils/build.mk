@@ -12,7 +12,11 @@ $(DIFF_DIR)/src/%.o: $(DIFF_DIR)/.prepared $(USER_SYSROOT_HEADERS) $(ZIG)
 	$(CC) $(DIFF_FLAGS) -c $(DIFF_DIR)/src/$*.c -o $@
 $(DIFF_DIR)/guard.o: ports/srvros/diffutils/guard.c $(DIFF_DIR)/.prepared $(USER_SYSROOT_HEADERS) $(ZIG)
 	$(CC) $(DIFF_FLAGS) -c $< -o $@
-$(DIFF_DIR)/libdiffutils.a: $(DIFF_GNULIB_OBJ)
+# The SDK implements these descriptor-relative calls. Retain the
+# rpl_* wrappers and rebuild stale archives without the old members.
+DIFF_GNULIB_OBJ := $(filter-out %-readlinkat.o %-symlinkat.o,$(DIFF_GNULIB_OBJ))
+$(DIFF_DIR)/libdiffutils.a: $(DIFF_GNULIB_OBJ) ports/srvros/diffutils/build.mk
+	rm -f $@
 	$(AR) rcs $@ $(DIFF_GNULIB_OBJ)
 $(USER_DIFF): $(ZIG) $(USER_CRT0_OBJ) $(DIFF_CORE_OBJ) $(DIFF_DIR)/guard.o $(DIFF_DIR)/libdiffutils.a $(USER_LIB_OBJ) userspace/app.ld
 	mkdir -p $(dir $@)
