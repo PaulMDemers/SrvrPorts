@@ -69,4 +69,11 @@ for name in ('runtime/sys_linux_amd64.s', 'runtime/time_linux_amd64.s',
 ''' + s[end:]
     s = re.sub(r'^\s*SYSCALL\s*$', '\\n\\tMOVQ\\t$srvcall(SB), R11\\n\\tCALL\\tR11\\n', s, flags=re.M)
     replace(name, s)
+name = 'syscall/exec_unix.go'
+s = (root / name).read_text()
+s = s.replace('errorspkg "errors"', '')
+start = s.index('func forkExec(')
+end = s.index('\n}', start) + 2
+replace(name, s[:start] + Path(__file__).with_name('spawn.go.in').read_text() + s[end:])
+
 (out / 'overlay.json').write_text(json.dumps({'Replace': files}, indent=2))

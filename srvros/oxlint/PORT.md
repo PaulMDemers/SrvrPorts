@@ -37,8 +37,12 @@ its exact archive identity. From the installed workspace run
 the React template's JSON configuration. With `oxlint-tsgolint@7.1.2000`
 installed, run `node_modules/.bin/oxlint --type-aware`. The
 [M35 suite](../../../docs/node-port.md#incremental-development-m35)
-checks type-dependent findings. External plugins and the Oxlint
-language server are outside this profile.
+checks type-dependent findings. For editor diagnostics run
+`node_modules/.bin/oxlint --lsp` in the project. The
+[M36 client](../node/linux/runtime/npm/react/oxserver.mjs)
+uses the existing stdio support in the native binding. It exercises
+pull diagnostics, document changes and quick fixes with the React
+configuration. External Oxlint plugins remain untested.
 
 ## Verification
 
@@ -61,3 +65,10 @@ The M35 binding SHA-256 was
 `ade05985b34068f57b8a0e2f605cec1b7d202737e6300e194d7586506298da44`.
 The type-dependent failure and correction passed, followed by a clean
 React lint with 131 rules.
+
+### M36 verification
+
+The [editor suite](../../../docs/node-port.md#m36-verification) reused
+the M35 binding in Q35/KVM. The installed `oxlint --lsp` reported a
+React Hooks error, returned an applicable debugger quick fix, refreshed
+diagnostics for unsaved edits and shut down with status zero.
