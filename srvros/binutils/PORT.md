@@ -48,7 +48,12 @@ The first build extracts the 239 regular files in `live.files`, applies
 `srvros.patch` and uses the system compiler to build `live.c`. This helper
 prepares the headers, the x86-64 emulation and a shell recipe based on
 the same `sources` list as the developer-volume build. It streams the
-large BFD and opcode headers to limit heap use. The four commands build
+large BFD and opcode headers to limit heap use. The live assembler and
+linker use the portkit development allocator for large compiler sources
+and partial links. BFD writes output directly to buffered SrvrOS file
+descriptors. This avoids rewriting the entire ELF file on each stdio
+buffer fill and seek. Explicit flush and close still commit the output.
+The four commands build
 in `bin/` and install in `/out/local/bin`. Allow about 35 MiB in the work
 tree, plus space for the release archive and installed copies.
 

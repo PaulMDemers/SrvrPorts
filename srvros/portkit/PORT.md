@@ -15,8 +15,7 @@ limit. For releases outside the repository use a null upstream directory
 and a `live.files` list with the exact members to extract. A bundled
 archive can also supply a selection list, as Nano does. Supplemental
 files for an archive are relative to `upstream/`. A supplemental path
-starting with `srvros/` names an adaptation input in the checkout, such
-as GCC's target source archive. The driver checks
+starting with `srvros/` names an adaptation input in the checkout. The driver checks
 their digests and copies them into the source tree before running
 the recipe. Dash uses this for TinyCC's alloca implementation.
 Use the `PRODUCTS` macro or a null-terminated array for the outputs.
@@ -36,7 +35,7 @@ for those two directories and compares the bytes with the receipt.
 | [meson](../meson/PORT.md) | Meson | Python and Samurai |
 | [autoconf](../autoconf/PORT.md) | Autoconf | Perl, M4 and Awk |
 | [automake](../automake/PORT.md) | Automake and aclocal | Autoconf |
-| [gcc](../gcc/PORT.md) | GCC and G++ | Python and the pinned generated target tables |
+| [gcc](../gcc/PORT.md) | GCC and G++ | Python, Awk and the upstream machine descriptions |
 | [uclibcxx](../uclibcxx/PORT.md) | uClibc++ headers and archive | GCC |
 | [ninja](../ninja/PORT.md) | Ninja | uClibc++ |
 | [cmake](../cmake/PORT.md) | CMake and modules | uClibc++ |

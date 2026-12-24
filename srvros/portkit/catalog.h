@@ -228,7 +228,6 @@ static const struct product automake_products[] = {
 };
 static const struct source gcc_files[] = {
     {"gcc/gcc-g++-4.2.4.tar.bz2", "afdb525e6c93aed4da2ee19b9e4e4896cf6f1a7590621cce640f6310d98c083f"},
-    {"srvros/gcc/x86-64.tar.xz", "a08a454528e4ceb545581208fee6f956ae8e5ac56dc4749f3df8014b79e8f213"},
     {NULL, NULL}
 };
 static const struct product gcc_products[] = {
@@ -270,7 +269,7 @@ static const struct package catalog[] = {
     {"uclibcxx", "0.2.5", "gcc", "uclibcxx", "uClibc++-0.2.5.tar.xz",
      "596fb9ed7295564ce4c70ae6076a18f92e72f70310d70c98520bbca85c77895a", uclibcxx_files,
      uclibcxx_products, NULL, NULL},
-    {"gcc", "4.2.4", "python3", "gcc", "gcc-core-4.2.4.tar.bz2",
+    {"gcc", "4.2.4", "python3 awk", "gcc", "gcc-core-4.2.4.tar.bz2",
      "cfc9e7e14966097d24d510cfd905515e8f7464ab5379a50698ae3d88e1f7a532", gcc_files,
      gcc_products, NULL, NULL},
     {"automake", "1.17", "autoconf", "automake", "automake-1.17.tar.xz",
