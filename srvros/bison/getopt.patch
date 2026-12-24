@@ -1,0 +1,28 @@
+--- a/lib/getopt-cdefs.in.h
++++ b/lib/getopt-cdefs.in.h
+@@ -31 +31 @@
+-#if @HAVE_SYS_CDEFS_H@
++#if 0
+--- a/lib/getopt.in.h
++++ b/lib/getopt.in.h
+@@ -21 +21 @@
+-#ifndef _@GUARD_PREFIX@_GETOPT_H
++#ifndef _BISON_GETOPT_H
+@@ -24 +24 @@
+-@PRAGMA_SYSTEM_HEADER@
++
+@@ -26 +26 @@
+-@PRAGMA_COLUMNS@
++
+@@ -31 +31 @@
+-#if @HAVE_GETOPT_H@
++#if 0
+@@ -37 +37 @@
+-#define _@GUARD_PREFIX@_GETOPT_H 1
++#define _BISON_GETOPT_H 1
+@@ -46 +46 @@
+-# if !@HAVE_GETOPT_H@
++# if !0
+@@ -61 +61 @@
+-#endif /* _@GUARD_PREFIX@_GETOPT_H */
++#endif /* _BISON_GETOPT_H */

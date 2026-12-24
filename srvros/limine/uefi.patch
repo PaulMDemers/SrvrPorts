@@ -1,0 +1,712 @@
+--- a/boot.c
++++ b/boot.c
+@@ -1,15 +1,15 @@
+-/* Direct boot for the SrvrOS BIOS CD. Use Limine's parser and protocol
++/* Direct boot for the SrvrOS UEFI CD. Use Limine's parser and protocol
+  * loader with the first configured entry and serial diagnostics. */
+ #include <lib/config.h>
+ #include <lib/term.h>
+ #include <lib/misc.h>
+ #include <lib/libc.h>
+-#include <drivers/serial.h>
+ #include <sys/idt.h>
+ #include <sys/lapic.h>
+ #include <protos/limine.h>
+ #include <config.h>
+ 
++struct volume *boot_volume;
+ int term_backend, current_video_mode;
+ 
+ void term_fallback(void) { term_backend = FALLBACK; }
+@@ -25,10 +25,10 @@
+ }
+ 
+ noreturn void stage3_common(void) {
+-    serial_baudrate = 115200;
++
+     serial = true;
+     hash_mismatch_panic = true;
+-    print("Limine " LIMINE_VERSION " BIOS source build\n");
++    print("Limine " LIMINE_VERSION " UEFI source build\n");
+     init_flush_irqs();
+     init_io_apics();
+     volume_iterate_parts(boot_volume,
+--- a/drivers/disk.s2.c
++++ b/drivers/disk.s2.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <stdalign.h>
+@@ -332,7 +333,7 @@
+ int disk_read_sectors(struct volume *volume, void *buf, uint64_t block, size_t count) {
+     EFI_STATUS status;
+ 
+-    status = volume->block_io->ReadBlocks(volume->block_io,
++    status = EFI_CALL(volume->block_io->ReadBlocks, volume->block_io,
+                                volume->block_io->Media->MediaId,
+                                block, count * volume->sector_size, buf);
+ 
+@@ -356,7 +357,7 @@
+     EFI_GUID pxe_base_code_guid = EFI_PXE_BASE_CODE_PROTOCOL_GUID;
+     EFI_PXE_BASE_CODE *pxe_base_code = NULL;
+ 
+-    status = gBS->HandleProtocol(efi_handle, &pxe_base_code_guid, (void **)&pxe_base_code);
++    status = EFI_CALL(gBS->HandleProtocol, efi_handle, &pxe_base_code_guid, (void **)&pxe_base_code);
+     if (status) {
+         return NULL;
+     }
+@@ -425,7 +426,7 @@
+         {0x7CCE9C94, 0x983F, 0x4D0A, {0x81, 0x43, 0xB6, 0xC0, 0x55, 0x45, 0xB2, 0x23}},
+     };
+ 
+-    status = gBS->HandleProtocol(efi_handle, &dp_guid, (void **)&dp);
++    status = EFI_CALL(gBS->HandleProtocol, efi_handle, &dp_guid, (void **)&dp);
+     if (status) {
+         return false;
+     }
+@@ -466,7 +467,7 @@
+     EFI_GUID dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+     EFI_DEVICE_PATH_PROTOCOL *dp = NULL;
+ 
+-    status = gBS->HandleProtocol(efi_handle, &dp_guid, (void **)&dp);
++    status = EFI_CALL(gBS->HandleProtocol, efi_handle, &dp_guid, (void **)&dp);
+     if (status) {
+         return false;
+     }
+@@ -495,7 +496,7 @@
+     EFI_GUID dp_guid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+     EFI_DEVICE_PATH_PROTOCOL *dp = NULL;
+ 
+-    status = gBS->HandleProtocol(efi_handle, &dp_guid, (void **)&dp);
++    status = EFI_CALL(gBS->HandleProtocol, efi_handle, &dp_guid, (void **)&dp);
+     if (status) {
+         return NULL;
+     }
+@@ -613,7 +614,7 @@
+         return NULL;
+     }
+ 
+-    status = gBS->HandleProtocol(efi_handle, &block_io_guid, (void **)&block_io);
++    status = EFI_CALL(gBS->HandleProtocol, efi_handle, &block_io_guid, (void **)&block_io);
+     if (status) {
+         return pxe_from_efi_handle(efi_handle);
+     }
+@@ -631,7 +632,7 @@
+         // the pool, since find_unique_sectors() uses the same buffer.
+         find_unique_sectors();
+ 
+-        status = block_io->ReadBlocks(block_io, block_io->Media->MediaId,
++        status = EFI_CALL(block_io->ReadBlocks, block_io, block_io->Media->MediaId,
+                                       0,
+                                       UNIQUE_SECTOR_POOL_SIZE,
+                                       unique_sector_pool);
+@@ -675,7 +676,7 @@
+             continue;
+         }
+ 
+-        status = volume_index[i]->block_io->ReadBlocks(
++        status = EFI_CALL(volume_index[i]->block_io->ReadBlocks,
+                             volume_index[i]->block_io,
+                             volume_index[i]->block_io->Media->MediaId,
+                             first_sect,
+@@ -727,12 +728,12 @@
+     EFI_HANDLE *handles = tmp_handles;
+     UINTN handles_size = sizeof(tmp_handles);
+ 
+-    status = gBS->LocateHandle(ByProtocol, &block_io_guid, NULL, &handles_size, handles);
++    status = EFI_CALL(gBS->LocateHandle, ByProtocol, &block_io_guid, NULL, &handles_size, handles);
+ 
+     // we only care about the first handle, so ignore if we get EFI_BUFFER_TOO_SMALL
+     if (status != EFI_BUFFER_TOO_SMALL && status != EFI_SUCCESS) {
+         EFI_GUID pxe_guid = EFI_PXE_BASE_CODE_PROTOCOL_GUID;
+-        status = gBS->LocateHandle(ByProtocol, &pxe_guid, NULL, &handles_size, handles);
++        status = EFI_CALL(gBS->LocateHandle, ByProtocol, &pxe_guid, NULL, &handles_size, handles);
+         // likewise, all that matters is that the protocol is present
+         if (status == EFI_BUFFER_TOO_SMALL || status == EFI_SUCCESS) {
+             return;
+@@ -743,7 +744,7 @@
+ 
+     handles = ext_mem_alloc(handles_size);
+ 
+-    status = gBS->LocateHandle(ByProtocol, &block_io_guid, NULL, &handles_size, handles);
++    status = EFI_CALL(gBS->LocateHandle, ByProtocol, &block_io_guid, NULL, &handles_size, handles);
+ 
+     if (status != EFI_SUCCESS) {
+ fail:
+@@ -761,7 +762,7 @@
+             continue;
+         }
+ 
+-        status = gBS->HandleProtocol(handles[i], &block_io_guid, (void **)&drive);
++        status = EFI_CALL(gBS->HandleProtocol, handles[i], &block_io_guid, (void **)&drive);
+ 
+         if (status != 0 || drive == NULL || drive->Media->LastBlock == 0)
+             continue;
+@@ -770,7 +771,7 @@
+             continue;
+ 
+         // Read test to ensure device is responsive (skipping this causes hangs on some systems)
+-        status = drive->ReadBlocks(drive, drive->Media->MediaId, 0, 4096, unique_sector_pool);
++        status = EFI_CALL(drive->ReadBlocks, drive, drive->Media->MediaId, 0, 4096, unique_sector_pool);
+         if (status) {
+             continue;
+         }
+--- a/drivers/edid.c
++++ b/drivers/edid.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <drivers/gop.h>
+@@ -58,7 +59,7 @@
+     EFI_EDID_ACTIVE_PROTOCOL *edid = NULL;
+     EFI_GUID edid_guid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
+ 
+-    status = gBS->HandleProtocol(gop_handle, &edid_guid, (void **)&edid);
++    status = EFI_CALL(gBS->HandleProtocol, gop_handle, &edid_guid, (void **)&edid);
+ 
+     if (status)
+         goto fail;
+--- a/drivers/gop.c
++++ b/drivers/gop.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #if defined (UEFI)
+ 
+ #include <stdint.h>
+@@ -59,7 +60,7 @@
+     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mode_info;
+     UINTN mode_info_size;
+ 
+-    status = gop->QueryMode(gop, mode, &mode_info_size, &mode_info);
++    status = EFI_CALL(gop->QueryMode, gop, mode, &mode_info_size, &mode_info);
+ 
+     if (status) {
+         return false;
+@@ -161,7 +162,7 @@
+     if (mode == gop->Mode->Mode) {
+         printv("gop: Mode was already set, perfect!\n");
+     } else {
+-        status = gop->SetMode(gop, mode);
++        status = EFI_CALL(gop->SetMode, gop, mode);
+ 
+         if (status) {
+             printv("gop: Failed to set video mode %X, moving on...\n", (uint64_t)mode);
+@@ -230,7 +231,7 @@
+     UINTN handles_size = sizeof(EFI_HANDLE);
+     EFI_GUID gop_guid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+ 
+-    status = gBS->LocateHandle(ByProtocol, &gop_guid, NULL, &handles_size, handles);
++    status = EFI_CALL(gBS->LocateHandle, ByProtocol, &gop_guid, NULL, &handles_size, handles);
+ 
+     if (status != EFI_SUCCESS && status != EFI_BUFFER_TOO_SMALL) {
+         *_fbs_count = 0;
+@@ -239,7 +240,7 @@
+ 
+     handles = ext_mem_alloc(handles_size);
+ 
+-    status = gBS->LocateHandle(ByProtocol, &gop_guid, NULL, &handles_size, handles);
++    status = EFI_CALL(gBS->LocateHandle, ByProtocol, &gop_guid, NULL, &handles_size, handles);
+     if (status != EFI_SUCCESS) {
+         pmm_free(handles, handles_size);
+         *_fbs_count = 0;
+@@ -274,7 +275,7 @@
+ 
+         EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
+ 
+-        status = gBS->HandleProtocol(handles[i], &gop_guid, (void **)&gop);
++        status = EFI_CALL(gBS->HandleProtocol, handles[i], &gop_guid, (void **)&gop);
+         if (status != EFI_SUCCESS) {
+             continue;
+         }
+@@ -282,18 +283,18 @@
+         EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *mode_info;
+         UINTN mode_info_size;
+ 
+-        status = gop->QueryMode(gop, gop->Mode == NULL ? 0 : gop->Mode->Mode,
++        status = EFI_CALL(gop->QueryMode, gop, gop->Mode == NULL ? 0 : gop->Mode->Mode,
+                                 &mode_info_size, &mode_info);
+ 
+         if (status == EFI_NOT_STARTED) {
+             if (fbs_count > 0) {
+                 continue;
+             }
+-            status = gop->SetMode(gop, 0);
++            status = EFI_CALL(gop->SetMode, gop, 0);
+             if (status) {
+                 continue;
+             }
+-            status = gop->QueryMode(gop, gop->Mode == NULL ? 0 : gop->Mode->Mode,
++            status = EFI_CALL(gop->QueryMode, gop, gop->Mode == NULL ? 0 : gop->Mode->Mode,
+                                     &mode_info_size, &mode_info);
+         }
+ 
+--- a/entry.s3.c
++++ b/entry.s3.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <stdnoreturn.h>
+@@ -28,8 +29,7 @@
+ void stage3_common(void);
+ 
+ #if defined (UEFI)
+-extern symbol __slide, __image_base, __image_end;
+-extern symbol _start;
++extern symbol __image_end;
+ 
+ noreturn void uefi_entry(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
+     gST = SystemTable;
+@@ -42,49 +42,20 @@
+ 
+     EFI_STATUS status;
+ 
+-    const char *deferred_error = NULL;
++    if ((uintptr_t)__image_end > 0x100000000ULL)
++        panic(false, "UEFI loader above 4 GiB");
+ 
+-#if defined (__x86_64__)
+-    if ((uintptr_t)__slide >= 0x100000000) {
+-        size_t image_size = ALIGN_UP((uintptr_t)__image_end - (uintptr_t)__image_base, 4096, panic(false, "Alignment overflow"));
+-        size_t image_size_pages = ALIGN_UP((size_t)image_size, 4096, panic(false, "Alignment overflow")) / 4096;
+-        size_t new_base;
+-        for (new_base = 0x1000; new_base + (size_t)image_size < 0x100000000; new_base += 0x1000) {
+-            EFI_PHYSICAL_ADDRESS _new_base = (EFI_PHYSICAL_ADDRESS)new_base;
+-            status = gBS->AllocatePages(AllocateAddress, EfiLoaderCode, image_size_pages, &_new_base);
+-            if (status == 0) {
+-                goto new_base_gotten;
+-            }
+-        }
+-        deferred_error = "Limine does not support being loaded above 4GiB and no alternative loading spot found";
+-        goto defer_error;
+-new_base_gotten:
+-        memcpy((void *)new_base, __slide, (size_t)image_size);
+-        __attribute__((ms_abi))
+-        void (*new_entry_point)(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable);
+-        new_entry_point = (void *)(new_base + ((uintptr_t)_start - (uintptr_t)__slide));
+-        new_entry_point(ImageHandle, SystemTable);
+-        __builtin_unreachable();
+-    }
+-
+-defer_error:
+-#endif
+-
+-    gST->ConOut->EnableCursor(gST->ConOut, false);
++    EFI_CALL(gST->ConOut->EnableCursor, gST->ConOut, false);
+ 
+     init_memmap();
+ 
+     term_fallback();
+ 
+-    status = gBS->SetWatchdogTimer(0, 0x10000, 0, NULL);
++    status = EFI_CALL(gBS->SetWatchdogTimer, 0, 0x10000, 0, NULL);
+     if (status) {
+         print("WARNING: Failed to disable watchdog timer!\n");
+     }
+ 
+-    if (deferred_error != NULL) {
+-        panic(false, "%s", deferred_error);
+-    }
+-
+ #if defined (__x86_64__) || defined (__i386__)
+     init_gdt();
+ #endif
+@@ -97,18 +68,6 @@
+     for (size_t j = 0; j < 25; j++) {
+         if (current_handle == NULL) {
+ could_not_match:
+-            print("WARNING: Could not meaningfully match the boot device handle with a volume.\n");
+-            print("         Using the first volume containing a Limine configuration!\n");
+-            print("\n");
+-            print("THIS IS A BUG! Please report this issue upstream.\n");
+-            print("Press any key to continue...\n");
+-            for (;;) {
+-                int ret = pit_sleep_and_quit_on_keypress(65535);
+-                if (ret != 0) {
+-                    break;
+-                }
+-            }
+-
+             for (size_t i = 0; i < volume_index_i; i++) {
+                 struct file_handle *f;
+ 
+@@ -155,7 +114,7 @@
+         EFI_GUID loaded_img_prot_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+         EFI_LOADED_IMAGE_PROTOCOL *loaded_image = NULL;
+ 
+-        status = gBS->HandleProtocol(current_handle, &loaded_img_prot_guid,
++        status = EFI_CALL(gBS->HandleProtocol, current_handle, &loaded_img_prot_guid,
+                                      (void **)&loaded_image);
+ 
+         if (status) {
+@@ -175,28 +134,3 @@
+ }
+ #endif
+ 
+-noreturn void stage3_common(void) {
+-#if defined (__x86_64__) || defined (__i386__)
+-    init_flush_irqs();
+-    init_io_apics();
+-#endif
+-
+-#if defined (__riscv)
+-#if defined (UEFI)
+-    RISCV_EFI_BOOT_PROTOCOL *rv_proto = get_riscv_boot_protocol();
+-    if (rv_proto == NULL || rv_proto->GetBootHartId(rv_proto, &bsp_hartid) != EFI_SUCCESS) {
+-        panic(false, "failed to get BSP's hartid");
+-    }
+-#else
+-#error riscv: only UEFI is supported
+-#endif
+-#endif
+-
+-    term_notready();
+-
+-#if defined (UEFI)
+-    init_bli();
+-#endif
+-
+-    menu(true);
+-}
+--- a/lib/config.c
++++ b/lib/config.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stddef.h>
+ #include <stdbool.h>
+ #include <lib/acpi.h>
+@@ -40,7 +41,7 @@
+ 
+     EFI_GUID loaded_image_protocol_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+ 
+-    status = gBS->HandleProtocol(efi_image_handle, &loaded_image_protocol_guid,
++    status = EFI_CALL(gBS->HandleProtocol, efi_image_handle, &loaded_image_protocol_guid,
+                                  (void **)&loaded_image);
+     if (status != 0) {
+         return false;
+--- a/lib/misc.c
++++ b/lib/misc.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stdint.h>
+ #include <stddef.h>
+ #include <stdarg.h>
+@@ -33,7 +34,7 @@
+     EFI_SERIAL_IO_PROTOCOL *serial_io = NULL;
+     EFI_GUID serial_io_guid = EFI_SERIAL_IO_PROTOCOL_GUID;
+ 
+-    status = gBS->LocateProtocol(&serial_io_guid, NULL, (void **)&serial_io);
++    status = EFI_CALL(gBS->LocateProtocol, &serial_io_guid, NULL, (void **)&serial_io);
+     if (status) {
+         return false;
+     }
+@@ -43,7 +44,7 @@
+     }
+ 
+     UINT32 control;
+-    status = serial_io->GetControl(serial_io, &control);
++    status = EFI_CALL(serial_io->GetControl, serial_io, &control);
+     if (status) {
+         return false;
+     }
+@@ -125,13 +126,13 @@
+ 
+     // LocateProtocol() is available from EFI version 1.1
+     if (gBS->Hdr.Revision >= ((1 << 16) | 10)) {
+-        if (gBS->LocateProtocol(&boot_proto_guid, NULL, (void **)&proto) == EFI_SUCCESS) {
++        if (EFI_CALL(gBS->LocateProtocol, &boot_proto_guid, NULL, (void **)&proto) == EFI_SUCCESS) {
+             return proto;
+         }
+     }
+ 
+     UINTN bufsz = 0;
+-    if (gBS->LocateHandle(ByProtocol, &boot_proto_guid, NULL, &bufsz, NULL) != EFI_BUFFER_TOO_SMALL)
++    if (EFI_CALL(gBS->LocateHandle, ByProtocol, &boot_proto_guid, NULL, &bufsz, NULL) != EFI_BUFFER_TOO_SMALL)
+         return NULL;
+ 
+     EFI_HANDLE *handles_buf = ext_mem_alloc(bufsz);
+@@ -141,10 +142,10 @@
+     if (bufsz < sizeof(EFI_HANDLE))
+         goto error;
+ 
+-    if (gBS->LocateHandle(ByProtocol, &boot_proto_guid, NULL, &bufsz, handles_buf) != EFI_SUCCESS)
++    if (EFI_CALL(gBS->LocateHandle, ByProtocol, &boot_proto_guid, NULL, &bufsz, handles_buf) != EFI_SUCCESS)
+         goto error;
+ 
+-    if (gBS->HandleProtocol(handles_buf[0], &boot_proto_guid, (void **)&proto) != EFI_SUCCESS)
++    if (EFI_CALL(gBS->HandleProtocol, handles_buf[0], &boot_proto_guid, (void **)&proto) != EFI_SUCCESS)
+         goto error;
+ 
+     pmm_free(handles_buf, bufsz);
+@@ -165,40 +166,40 @@
+     EFI_MEMORY_DESCRIPTOR tmp_mmap[1];
+     efi_mmap_size = sizeof(tmp_mmap);
+ 
+-    gBS->GetMemoryMap(&efi_mmap_size, tmp_mmap, &efi_mmap_key, &efi_desc_size, &efi_desc_ver);
++    EFI_CALL(gBS->GetMemoryMap, &efi_mmap_size, tmp_mmap, &efi_mmap_key, &efi_desc_size, &efi_desc_ver);
+ 
+     efi_mmap_size += 4096;
+ 
+-    status = gBS->FreePool(efi_mmap);
++    status = EFI_CALL(gBS->FreePool, efi_mmap);
+     if (status) {
+         goto fail;
+     }
+ 
+-    status = gBS->AllocatePool(EfiLoaderData, efi_mmap_size, (void **)&efi_mmap);
++    status = EFI_CALL(gBS->AllocatePool, EfiLoaderData, efi_mmap_size, (void **)&efi_mmap);
+     if (status) {
+         goto fail;
+     }
+ 
+     EFI_MEMORY_DESCRIPTOR *efi_copy;
+-    status = gBS->AllocatePool(EfiLoaderData, CHECKED_MUL(efi_mmap_size, (UINTN)2, goto fail), (void **)&efi_copy);
++    status = EFI_CALL(gBS->AllocatePool, EfiLoaderData, CHECKED_MUL(efi_mmap_size, (UINTN)2, goto fail), (void **)&efi_copy);
+     if (status) {
+         goto fail;
+     }
+ 
+-    bli_on_boot();
++
+ 
+     const size_t EFI_COPY_MAX_ENTRIES = (efi_mmap_size * 2) / efi_desc_size;
+ 
+     size_t retries = 0;
+ 
+ retry:
+-    status = gBS->GetMemoryMap(&efi_mmap_size, efi_mmap, &efi_mmap_key, &efi_desc_size, &efi_desc_ver);
++    status = EFI_CALL(gBS->GetMemoryMap, &efi_mmap_size, efi_mmap, &efi_mmap_key, &efi_desc_size, &efi_desc_ver);
+     if (retries == 0 && status) {
+         goto fail;
+     }
+ 
+     // Be gone, UEFI!
+-    status = gBS->ExitBootServices(efi_image_handle, efi_mmap_key);
++    status = EFI_CALL(gBS->ExitBootServices, efi_image_handle, efi_mmap_key);
+     if (status) {
+         if (retries == 128) {
+             goto fail;
+--- a/lib/panic.s2.c
++++ b/lib/panic.s2.c
+@@ -44,5 +44,5 @@
+     va_end(args);
+ 
+     print("\n");
+-    rm_hcf();
++    for (;;) asm volatile ("cli; hlt");
+ }
+--- a/lib/print.s2.c
++++ b/lib/print.s2.c
+@@ -202,10 +202,14 @@
+     }
+ 
+ out:
+-    if (!quiet && !stage3_loaded) s2_print(print_buf, print_buf_i);
++
+ 
+     for (size_t i = 0; i < print_buf_i; i++) {
+ #if defined (__x86_64__) || defined (__i386__)
++        if (COM_OUTPUT) {
++            for (unsigned spin = 0; spin < 65536 && !(inb(0x3fd) & 0x20); spin++) {}
++            outb(0x3f8, print_buf[i]);
++        }
+         if (E9_OUTPUT) {
+             outb(0xe9, print_buf[i]);
+         }
+--- a/lib/rand.c
++++ b/lib/rand.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ unsigned hw_seed(void), hw_rand(void);
+ #include <stdint.h>
+ #include <stddef.h>
+@@ -29,7 +30,7 @@
+     if (cpuid(0x07, 0, &eax, &ebx, &ecx, &edx) && (ebx & (1 << 18))) {
+         uint32_t val =
+ #if defined (__x86_64__)
+-            (uint32_t)rdseed(uint64_t); // Always do a 64-bit op on 64-bit to work around CPU bugs.
++            (uint32_t)hw_seed(); // Always do a 64-bit op on 64-bit to work around CPU bugs.
+ #elif defined (__i386__)
+             hw_seed();
+ #endif
+@@ -37,7 +38,7 @@
+     } else if (cpuid(0x01, 0, &eax, &ebx, &ecx, &edx) && (ecx & (1 << 30))) {
+         uint32_t val =
+ #if defined (__x86_64__)
+-            (uint32_t)rdrand(uint64_t); // As above.
++            (uint32_t)hw_rand(); // As above.
+ #elif defined (__i386__)
+             hw_rand();
+ #endif
+@@ -69,9 +70,9 @@
+     {
+         EFI_GUID rng_guid = EFI_RNG_PROTOCOL_GUID;
+         EFI_RNG_PROTOCOL *rng = NULL;
+-        if (gBS->LocateProtocol(&rng_guid, NULL, (void **)&rng) == EFI_SUCCESS && rng != NULL) {
++        if (EFI_CALL(gBS->LocateProtocol, &rng_guid, NULL, (void **)&rng) == EFI_SUCCESS && rng != NULL) {
+             uint32_t val;
+-            if (rng->GetRNG(rng, NULL, sizeof(val), (UINT8 *)&val) == EFI_SUCCESS) {
++            if (EFI_CALL(rng->GetRNG, rng, NULL, sizeof(val), (UINT8 *)&val) == EFI_SUCCESS) {
+                 return val;
+             }
+         }
+--- a/lib/spinup.asm_uefi_x86_64
++++ b/lib/spinup.asm_uefi_x86_64
+@@ -26,7 +26,7 @@
+ 
+     push 0x28
+     push rbx
+-    retfq
++    o64 retf
+ .reload_cs:
+     mov eax, 0x30
+     mov ds, eax
+@@ -71,7 +71,7 @@
+ 
+     push 0x18
+     push rbx
+-    retfq
++    o64 retf
+ 
+ bits 32
+ .go_32:
+--- a/lib/time.c
++++ b/lib/time.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <lib/time.h>
+@@ -63,7 +64,7 @@
+ #if defined (UEFI)
+ uint64_t time(void) {
+     EFI_TIME time;
+-    EFI_STATUS status = gRT->GetTime(&time, NULL);
++    EFI_STATUS status = EFI_CALL(gRT->GetTime, &time, NULL);
+ 
+     if (status != 0) {
+         return 0;
+--- a/mm/pmm.s2.c
++++ b/mm/pmm.s2.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <stdbool.h>
+@@ -317,37 +318,37 @@
+     efi_mmap_size = sizeof(tmp_mmap);
+     UINTN mmap_key = 0;
+ 
+-    gBS->GetMemoryMap(&efi_mmap_size, tmp_mmap, &mmap_key, &efi_desc_size, &efi_desc_ver);
++    EFI_CALL(gBS->GetMemoryMap, &efi_mmap_size, tmp_mmap, &mmap_key, &efi_desc_size, &efi_desc_ver);
+ 
+     memmap_max_entries = (efi_mmap_size / efi_desc_size) + 512;
+ 
+     efi_mmap_size += 4096;
+ 
+-    status = gBS->AllocatePool(EfiLoaderData, efi_mmap_size, (void **)&efi_mmap);
++    status = EFI_CALL(gBS->AllocatePool, EfiLoaderData, efi_mmap_size, (void **)&efi_mmap);
+     if (status) {
+         goto fail;
+     }
+ 
+     size_t memmap_alloc_size = CHECKED_MUL(memmap_max_entries, sizeof(struct memmap_entry), goto fail);
+ 
+-    status = gBS->AllocatePool(EfiLoaderData, memmap_alloc_size, (void **)&memmap);
++    status = EFI_CALL(gBS->AllocatePool, EfiLoaderData, memmap_alloc_size, (void **)&memmap);
+     if (status) {
+-        gBS->FreePool(efi_mmap);
++        EFI_CALL(gBS->FreePool, efi_mmap);
+         goto fail;
+     }
+ 
+-    status = gBS->AllocatePool(EfiLoaderData, memmap_alloc_size, (void **)&untouched_memmap);
++    status = EFI_CALL(gBS->AllocatePool, EfiLoaderData, memmap_alloc_size, (void **)&untouched_memmap);
+     if (status) {
+-        gBS->FreePool(efi_mmap);
+-        gBS->FreePool(memmap);
++        EFI_CALL(gBS->FreePool, efi_mmap);
++        EFI_CALL(gBS->FreePool, memmap);
+         goto fail;
+     }
+ 
+-    status = gBS->GetMemoryMap(&efi_mmap_size, efi_mmap, &mmap_key, &efi_desc_size, &efi_desc_ver);
++    status = EFI_CALL(gBS->GetMemoryMap, &efi_mmap_size, efi_mmap, &mmap_key, &efi_desc_size, &efi_desc_ver);
+     if (status) {
+-        gBS->FreePool(efi_mmap);
+-        gBS->FreePool(memmap);
+-        gBS->FreePool(untouched_memmap);
++        EFI_CALL(gBS->FreePool, efi_mmap);
++        EFI_CALL(gBS->FreePool, memmap);
++        EFI_CALL(gBS->FreePool, untouched_memmap);
+         goto fail;
+     }
+ 
+@@ -423,13 +424,13 @@
+         }
+ #endif
+ 
+-        status = gBS->AllocatePages(AllocateAddress, EfiLoaderCode,
++        status = EFI_CALL(gBS->AllocatePages, AllocateAddress, EfiLoaderCode,
+                                     untouched_memmap[i].length / 4096, &base);
+ 
+         if (status) {
+             for (size_t j = 0; j < untouched_memmap[i].length; j += 4096) {
+                 base = untouched_memmap[i].base + j;
+-                status = gBS->AllocatePages(AllocateAddress, EfiLoaderCode, 1, &base);
++                status = EFI_CALL(gBS->AllocatePages, AllocateAddress, EfiLoaderCode, 1, &base);
+                 if (status) {
+                     memmap_alloc_range(base, 4096, MEMMAP_EFI_RECLAIMABLE, MEMMAP_USABLE, true, false, false);
+                 }
+@@ -547,7 +548,7 @@
+             continue;
+         }
+ 
+-        status = gBS->FreePages(untouched_memmap[i].base, untouched_memmap[i].length / 4096);
++        status = EFI_CALL(gBS->FreePages, untouched_memmap[i].base, untouched_memmap[i].length / 4096);
+ 
+         if (status) {
+             panic(false, "pmm: FreePages failure (%X)", (uint64_t)status);
+--- a/pxe/tftp.s2.c
++++ b/pxe/tftp.s2.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <pxe/tftp.h>
+ #include <pxe/pxe.h>
+ #if defined (BIOS)
+@@ -208,7 +209,7 @@
+     uint64_t file_size;
+     EFI_STATUS status;
+ 
+-    status = part->pxe_base_code->Mtftp(
++    status = EFI_CALL(part->pxe_base_code->Mtftp,
+             part->pxe_base_code,
+             EFI_PXE_BASE_CODE_TFTP_GET_FILE_SIZE,
+             NULL,
+@@ -242,7 +243,7 @@
+ 
+     handle->fd = ext_mem_alloc(handle->size);
+ 
+-    status = part->pxe_base_code->Mtftp(
++    status = EFI_CALL(part->pxe_base_code->Mtftp,
+             part->pxe_base_code,
+             EFI_PXE_BASE_CODE_TFTP_READ_FILE,
+             handle->fd,
+--- a/sys/cpu.s2.c
++++ b/sys/cpu.s2.c
+@@ -1,3 +1,4 @@
++#include <calls.h>
+ #include <stdint.h>
+ #include <stdbool.h>
+ #include <sys/cpu.h>
+@@ -23,7 +24,7 @@
+     uint64_t best_delta = 0;
+     for (int round = 0; round < EFI_CALIBRATION_ROUNDS; round++) {
+         uint64_t tsc_start = rdtsc();
+-        gBS->Stall(EFI_CALIBRATION_STALL);
++        EFI_CALL(gBS->Stall, EFI_CALIBRATION_STALL);
+         uint64_t tsc_end = rdtsc();
+ 
+         if (tsc_end > tsc_start) {

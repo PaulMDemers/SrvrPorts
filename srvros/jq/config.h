@@ -13,4 +13,24 @@
 #define tzname srv_jq_tzname
 extern char *srv_jq_tzname[2];
 int getentropy(void *, size_t);
+#ifdef __TINYC__
+#ifndef __builtin_nanf
+#define __builtin_nanf(x) ((union { unsigned bits; float value; }){0x7fc00000U}).value
+#endif
+#ifndef __builtin_huge_valf
+#define __builtin_huge_valf() ((union { unsigned bits; float value; }){0x7f800000U}).value
+#endif
+#include <stdint.h>
+#ifndef INTMAX_MIN
+#define INTMAX_MIN INT64_MIN
+#define INTMAX_MAX INT64_MAX
+#endif
+#ifndef __PTRDIFF_MAX__
+#define __PTRDIFF_MAX__ INT64_MAX
+#endif
+#include <math.h>
+#include <float.h>
+#undef isnormal
+#define isnormal(n) (isfinite(n) && ((n)>=DBL_MIN || (n)<=-DBL_MIN))
+#endif
 #endif

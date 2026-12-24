@@ -1,0 +1,99 @@
+--- a/Lib/sqlite3/dbapi2.py
++++ b/Lib/sqlite3/dbapi2.py
+@@ -31 +31 @@
+-threadsafety = 1
++threadsafety = 0  # SrvrOS uses SQLITE_THREADSAFE=0
+--- a/Modules/_sqlite/module.c
++++ b/Modules/_sqlite/module.c
+@@ -141 +141,2 @@
+-    rc = sqlite3_enable_shared_cache(do_enable);
++    /* SrvrOS omits shared cache. */
++    rc = do_enable ? SQLITE_ERROR : SQLITE_OK;
+--- a/Modules/config.c.in
++++ b/Modules/config.c.in
+@@ -25 +25,32 @@
+-/* -- ADDMODULE MARKER 1 -- */
++extern PyObject *PyInit_posix(void);
++extern PyObject *PyInit_errno(void);
++extern PyObject *PyInit_pwd(void);
++extern PyObject *PyInit__sre(void);
++extern PyObject *PyInit__codecs(void);
++extern PyObject *PyInit__weakref(void);
++extern PyObject *PyInit__functools(void);
++extern PyObject *PyInit__operator(void);
++extern PyObject *PyInit__collections(void);
++extern PyObject *PyInit__abc(void);
++extern PyObject *PyInit_itertools(void);
++extern PyObject *PyInit_atexit(void);
++extern PyObject *PyInit__signal(void);
++extern PyObject *PyInit__stat(void);
++extern PyObject *PyInit_time(void);
++extern PyObject *PyInit__thread(void);
++extern PyObject *PyInit__locale(void);
++extern PyObject *PyInit__io(void);
++extern PyObject *PyInit_faulthandler(void);
++extern PyObject *PyInit__tracemalloc(void);
++extern PyObject *PyInit__struct(void);
++extern PyObject *PyInit_binascii(void);
++extern PyObject *PyInit__json(void);
++extern PyObject *PyInit_math(void);
++extern PyObject *PyInit_select(void);
++extern PyObject *PyInit_fcntl(void);
++extern PyObject *PyInit__posixsubprocess(void);
++extern PyObject *PyInit__random(void);
++extern PyObject *PyInit__sha512(void);
++extern PyObject *PyInit_zlib(void);
++extern PyObject *PyInit__sqlite3(void);
++
+@@ -36 +67,32 @@
+-/* -- ADDMODULE MARKER 2 -- */
++{"posix", PyInit_posix},
++{"errno", PyInit_errno},
++{"pwd", PyInit_pwd},
++{"_sre", PyInit__sre},
++{"_codecs", PyInit__codecs},
++{"_weakref", PyInit__weakref},
++{"_functools", PyInit__functools},
++{"_operator", PyInit__operator},
++{"_collections", PyInit__collections},
++{"_abc", PyInit__abc},
++{"itertools", PyInit_itertools},
++{"atexit", PyInit_atexit},
++{"_signal", PyInit__signal},
++{"_stat", PyInit__stat},
++{"time", PyInit_time},
++{"_thread", PyInit__thread},
++{"_locale", PyInit__locale},
++{"_io", PyInit__io},
++{"faulthandler", PyInit_faulthandler},
++{"_tracemalloc", PyInit__tracemalloc},
++{"_struct", PyInit__struct},
++{"binascii", PyInit_binascii},
++{"_json", PyInit__json},
++{"math", PyInit_math},
++{"select", PyInit_select},
++{"fcntl", PyInit_fcntl},
++{"_posixsubprocess", PyInit__posixsubprocess},
++{"_random", PyInit__random},
++{"_sha512", PyInit__sha512},
++{"zlib", PyInit_zlib},
++{"_sqlite3", PyInit__sqlite3},
++
+--- a/Modules/mathmodule.c
++++ b/Modules/mathmodule.c
+@@ -59 +59,2 @@
+ #include "_math.h"
++#include "hyperbolic.h"
+@@ -1232 +1233 @@
+-FUNC1(cosh, cosh, 1,
++FUNC1(cosh, srv_cosh, 1,
+@@ -1311 +1312 @@
+-FUNC1(sinh, sinh, 1,
++FUNC1(sinh, srv_sinh, 1,
+@@ -1320 +1321 @@
+-FUNC1(tanh, tanh, 0,
++FUNC1(tanh, srv_tanh, 0,
+--- a/Modules/posixmodule.c
++++ b/Modules/posixmodule.c
+@@ -351 +350,0 @@
+-#    define HAVE_TTYNAME    1

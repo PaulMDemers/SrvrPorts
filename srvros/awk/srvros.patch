@@ -1,0 +1,84 @@
+--- a/main.c
++++ b/main.c
+@@ -58,46 +58 @@
+-static noreturn void fpecatch(int n
+-#ifdef SA_SIGINFO
+-	, siginfo_t *si, void *uc
+-#endif
+-)
+-{
+-#ifdef SA_SIGINFO
+-	const char *mesg = NULL;
+-
+-	switch (si->si_code) {
+-	case FPE_INTDIV:
+-		mesg = "Integer divide by zero";
+-		break;
+-	case FPE_INTOVF:
+-		mesg = "Integer overflow";
+-		break;
+-	case FPE_FLTDIV:
+-		mesg = "Floating point divide by zero";
+-		break;
+-	case FPE_FLTOVF:
+-		mesg = "Floating point overflow";
+-		break;
+-	case FPE_FLTUND:
+-		mesg = "Floating point underflow";
+-		break;
+-	case FPE_FLTRES:
+-		mesg = "Floating point inexact result";
+-		break;
+-	case FPE_FLTINV:
+-		mesg = "Invalid Floating point operation";
+-		break;
+-	case FPE_FLTSUB:
+-		mesg = "Subscript out of range";
+-		break;
+-	case 0:
+-	default:
+-		mesg = "Unknown error";
+-		break;
+-	}
+-#endif
+-	FATAL("floating point exception"
+-#ifdef SA_SIGINFO
+-		": %s", mesg
+-#endif
+-	    );
+-}
++/* SrvrOS has no SIGFPE delivery. */
+@@ -141 +96 @@
+-	awk_mb_cur_max = MB_CUR_MAX;
++	awk_mb_cur_max = 1; /* SrvrOS C locale */
+@@ -149,12 +104 @@
+-#ifdef SA_SIGINFO
+-	{
+-		struct sigaction sa;
+-		sa.sa_sigaction = fpecatch;
+-		sa.sa_flags = SA_SIGINFO;
+-		sigemptyset(&sa.sa_mask);
+-		(void)sigaction(SIGFPE, &sa, NULL);
+-	}
+-#else
+-	(void)signal(SIGFPE, fpecatch);
+-#endif
+-	/*signal(SIGSEGV, segvcatch); experiment */
++/* No floating-point signal handler on SrvrOS. */
+@@ -164 +108 @@
+-	srandom((unsigned long) srand_seed);
++	srvros_awk_srandom((unsigned long) srand_seed);
+--- a/run.c
++++ b/run.c
+@@ -2001 +2001 @@
+-		unused = wctomb(NULL, L'\0');
++		unused = srvros_awk_wctomb(NULL, L'\0');
+@@ -2011 +2011 @@
+-			n = wctomb(pbuf, fun_wc(wc));
++			n = srvros_awk_wctomb(pbuf, fun_wc(wc));
+@@ -2132 +2132 @@
+-			u = (Awkfloat) random();
++			u = (Awkfloat) srvros_awk_random();
+@@ -2142 +2142 @@
+-		srandom((unsigned long) u);
++		srvros_awk_srandom((unsigned long) u);

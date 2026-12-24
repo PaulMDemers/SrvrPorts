@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 2.8)
+math(EXPR answer "6 * 7")
+if(NOT answer EQUAL 42)
+  message(FATAL_ERROR "Unexpected math result")
+endif()
+message(STATUS "CMAKE_SCRIPT_OK ${CMAKE_VERSION}")

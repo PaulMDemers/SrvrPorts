@@ -1,0 +1,46 @@
+--- a/regex.c
++++ b/regex.c
+@@ -60,2 +60,2 @@
+-#include <regex.h>
++#include "regex.h"
+ #include "regex_internal.h"
+--- a/regex_internal.c
++++ b/regex_internal.c
+@@ -882,2 +882,3 @@
+ {
++  if (size == 0) size = 1;
+   set->alloc = size;
+--- a/getopt.c
++++ b/getopt.c
+@@ -1 +1,2 @@
++#include <string.h>
+ /* Getopt for GNU.
+--- a/utils.c
++++ b/utils.c
+@@ -1 +1,2 @@
++#include <unistd.h>
+ /*  Functions from hack's utils library.
+--- a/compile.c
++++ b/compile.c
+@@ -1589 +1589 @@
+-    prog.file = ck_fopen(cmdfile, "rt", true);
++    prog.file = ck_fopen(cmdfile, "r", true);
+--- a/fmt.c
++++ b/fmt.c
+@@ -1 +1,2 @@
++#include <string.h>
+ /* `L' command implementation for GNU sed, based on GNU fmt 1.22.
+--- a/sed.c
++++ b/sed.c
+@@ -144,5 +144,5 @@
+ #ifdef REG_PERL
+-#define SHORTOPTS "snrRue:f:l:i::V:"
++#define SHORTOPTS "snErRue:f:l:i::V:"
+ #else
+-#define SHORTOPTS "snrue:f:l:i::V:"
++#define SHORTOPTS "snErue:f:l:i::V:"
+ #endif
+@@ -244 +244,2 @@
+-	case 'r':
++	case 'E':
++	case 'r':

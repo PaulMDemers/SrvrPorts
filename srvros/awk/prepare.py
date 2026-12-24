@@ -38,6 +38,11 @@ def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: prepare.py UPSTREAM OUTPUT")
     source, dest = map(lambda x: Path(x).resolve(), sys.argv[1:])
+    rev = prepare_sources(source, dest)
+    generate_parser(source, dest, rev)
+
+
+def prepare_sources(source, dest):
     if source == dest or source in dest.parents or dest in source.parents:
         raise SystemExit("output and upstream must be separate directories")
     # Invalidate an earlier result before any verification or regeneration.
@@ -71,6 +76,10 @@ def main():
                      ("srandom((unsigned long) u)", "srvros_awk_srandom((unsigned long) u)")):
         run = replace_once(run, old, new, "run.c")
     run_path.write_text(run)
+    return rev
+
+
+def generate_parser(source, dest, rev):
     bison = shlex.split(os.environ.get("BISON", "bison"))
     hostcc = shlex.split(os.environ.get("HOSTCC", "cc"))
     subprocess.run(bison + ["-d", "awkgram.y"], cwd=dest, check=True)

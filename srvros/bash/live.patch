@@ -1,0 +1,10 @@
+--- a/buildconf.h.in
++++ b/buildconf.h.in
+@@ -49 +49 @@
+-#undef EXTENDED_GLOB
++#define EXTENDED_GLOB 1
+--- a/pathnames.h.in
++++ b/pathnames.h.in
+@@ -31 +31 @@
+-#define DEBUGGER_START_FILE	"@DEBUGGER_START_FILE@"
++#define DEBUGGER_START_FILE	""

@@ -39,3 +39,36 @@ those tests; it is disabled for this single-thread CLI profile. The allocation
 failure was not traced to a specific allocator limit, and this gate does not
 establish multithreaded jq support. The separate pthread key/once and atexit
 feature gates remain enabled for jq’s actual context storage.
+
+## Native build
+
+Run `python3 ports/srvros/jq/guest.py DEST` from the OS root to stage the
+same jq 1.8.2 release with its upstream lexer and parser C sources.
+Staging calls the existing include generator and obtains the source list
+from build.mk. TinyCC needs fallbacks for float infinity, NaN, double
+normality and missing integer limits. These stay in the generated
+configuration header.
+
+In the guest run `sh build.sh` in DEST to compile with
+`/build/sdk/bootstrap/workcc` and link `./jq`. The build uses partial links
+of at most five translation units per process. Test with `./jq -n '6*7'`
+and `./jq --run-tests upstream-selected.test`. The latter includes the
+nine selected filters and jq state tests. On Linux run
+`sh ports/srvros/jq/test-guest-stage.sh` for host validation of the staged
+sources.
+
+In SrvrOS under QEMU, `/devkit/sdk/jq/test.sh` compiled jq with
+`/devkit/sdk/bin/cc`, installed it and ran `./jq -M -n '6*7'`. The
+guest printed `42` without terminal color codes and reported
+`DEVKIT_JQ_OK`. The nine selected filters were checked on Linux.
+
+## Live source package
+
+Run `srvrports install jq` with the live package manager. The
+[catalog](../portkit/PORT.md) checks each selected release file,
+including the decNumber sources. The guest compiles `embed.c` and
+generates the builtin filter table from `src/builtin.jq`. The recipe
+uses the SDK developer heap and checks the result of a JSON array
+filter before installing `/out/local/bin/jq`, COPYING and AUTHORS.
+Expect `JQ_LIVE_OK`. After reboot, `/out/local/bin/jq -M -n '6*7'`
+should print 42.

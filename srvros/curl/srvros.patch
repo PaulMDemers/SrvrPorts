@@ -1,0 +1,11 @@
+--- a/include/curl/curl.h
++++ b/include/curl/curl.h
+@@ -87,7 +87,7 @@
+ /* HP-UX systems version 9, 10 and 11 lack sys/select.h and so does oldish
+    libc5-based Linux systems. Only include it on systems that are known to
+    require it! */
+-#if defined(_AIX) || defined(__NOVELL_LIBC__) || defined(__NetBSD__) || \
++#if defined(__srvros__) || defined(_AIX) || defined(__NOVELL_LIBC__) || defined(__NetBSD__) || \
+     defined(__minix) || defined(__INTEGRITY) || \
+     defined(ANDROID) || defined(__ANDROID__) || defined(__OpenBSD__) || \
+     defined(__CYGWIN__) || defined(AMIGA) || defined(__NuttX__) || \

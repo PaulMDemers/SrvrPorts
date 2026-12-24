@@ -1,0 +1,1 @@
+#define EXPECTED_RESULT 42

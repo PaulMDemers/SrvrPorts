@@ -1,0 +1,15 @@
+COPYING
+src/chars.c
+src/cut.c
+src/definitions.h
+src/files.c
+src/global.c
+src/help.c
+src/move.c
+src/nano.c
+src/prompt.c
+src/prototypes.h
+src/search.c
+src/text.c
+src/utils.c
+src/winio.c

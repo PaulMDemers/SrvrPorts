@@ -1,0 +1,39 @@
+--- a/src/config.h
++++ b/src/config.h
+@@ -43,1 +43,1 @@
+-#define _PATH_BSHELL "/devkit/sdk/bin/dash"
++#define _PATH_BSHELL "/out/local/bin/dash"
+@@ -46,1 +46,1 @@
+-#define _PATH_TMP "/fat/tmp/"
++#define _PATH_TMP "/build/"
+@@ -54,1 +54,3 @@
++#ifndef alloca
+ void *alloca(unsigned long);
++#endif
+--- a/src/shell.h
++++ b/src/shell.h
+@@ -52,1 +52,2 @@
++#include "config.h"
+ #include <sys/param.h>
+--- a/src/system.c
++++ b/src/system.c
+@@ -29,1 +29,2 @@
++#include "config.h"
+ #ifndef HAVE_ISALPHA
+@@ -95,2 +95,0 @@
+-	if ((unsigned)sig < NSIG && sys_siglist[sig])
+-		return (char *)sys_siglist[sig];
+--- a/src/jobs.c
++++ b/src/jobs.c
+@@ -1179,1 +1179,1 @@
+-			err = wait3(status, flags, NULL);
++			err = waitpid(-1, status, flags);
+--- a/src/histedit.c
++++ b/src/histedit.c
+@@ -42,1 +41,0 @@
+-#include <getopt.h>
+--- a/src/var.c
++++ b/src/var.c
+@@ -77,1 +77,1 @@
+-	"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
++	"PATH=/out/local/bin:/fat/bin:/";

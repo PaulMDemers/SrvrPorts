@@ -66,3 +66,7 @@ resolved by fresh qualification on the retained final payload, not an exemption.
 Portable evidence is published with the OS documentation; raw proof, frozen
 payload and source archives survive outside build cleanup. No further feature
 is required for this bounded profile.
+
+The compatibility header keeps its wide-string concatenation helper under
+a port-local name so older SDKs and the native libc declaration of
+`wcscat` can both be used.

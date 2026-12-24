@@ -1,0 +1,538 @@
+/* SPDX-License-Identifier: MIT
+ * Bootstrap GCC front-end driver for the SrvrOS SDK. */
+#include <errno.h>
+#include <fcntl.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+
+static int run(char **args) {
+    pid_t pid;
+    int err = posix_spawnp(&pid, args[0], NULL, NULL, args, environ);
+    if (err) {
+        fprintf(stderr, "gcc: cannot launch %s (%d)\n", args[0], err);
+        return 1;
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            perror("gcc: wait");
+            return 1;
+        }
+    }
+    if (!WIFEXITED(status)) {
+        fprintf(stderr, "gcc: %s terminated abnormally\n", args[0]);
+        return 1;
+    }
+    return WEXITSTATUS(status);
+}
+
+static int usage(void) {
+    fputs("usage: gcc|g++ [-S|-c|-E] [-O2] [-std=...] [-Ipath] [-Dname] [-o output]\n"
+          "               [-fuse-ld=bfd [-g] [-fPIC] [-shared]] [-MD|-MMD [-MP] [-MF file] [-MT target|-MQ target]]\n"
+          "               source [more.c file.o file.a -Ldir -lname ...]\n", stderr);
+    return 2;
+}
+
+enum mode { LINK, COMPILE, ASSEMBLY, PREPROCESS };
+enum kind { C_SOURCE, CPP_SOURCE, ASM_SOURCE, ASM_CPP, LINK_INPUT };
+
+static int same_file(const char *out, const char *source) {
+    struct stat src, dst;
+    return !strcmp(source, out) || (!stat(out, &dst) && dst.st_ino && !stat(source, &src) &&
+                                   src.st_dev == dst.st_dev && src.st_ino == dst.st_ino);
+}
+
+#define MAX_INPUTS 64
+#define PATH_BYTES 1024
+/* The live package keeps tools on the writable volume and the platform
+ * SDK on the boot volume. Host checks mount both under a private root. */
+#ifndef SRVROS_FS_ROOT
+#define SRVROS_FS_ROOT ""
+#endif
+#define SYSTEM_SDK SRVROS_FS_ROOT "/fat/sdk"
+#ifdef SRVRPORTS
+#define GNU_ROOT SRVROS_FS_ROOT "/out/local"
+#define GCC_ROOT GNU_ROOT "/lib/gcc"
+#define SDK_HEADERS SYSTEM_SDK "/include"
+#else
+#define GNU_ROOT "/devkit/sdk"
+#define GCC_ROOT GNU_ROOT "/gcc"
+#define SDK_HEADERS GNU_ROOT "/include"
+#endif
+
+static char temp[MAX_INPUTS][PATH_BYTES];
+static char *front_flags[MAX_INPUTS];
+static int flags, stdinc = 1, stdcpp = 1;
+static int gnu, debug, phony, pic;
+static const char *root, *sdk, *gnu_sdk;
+static char *deps, *target, *target_option = "-MQ";
+static char dep_temp[PATH_BYTES];
+
+static int compile(char *source, char *path, enum kind kind, enum mode mode) {
+    int cpp = kind == CPP_SOURCE;
+    char program[PATH_BYTES], includedir[PATH_BYTES], cxxdir[PATH_BYTES], sdkdir[PATH_BYTES];
+    const char *frontends = root;
+#ifdef SRVRPORTS
+    if (!strcmp(root, GCC_ROOT)) frontends = GNU_ROOT "/libexec/gcc";
+#endif
+    snprintf(program, sizeof program, "%s/%s", frontends, cpp ? "cc1plus" : "cc1");
+    snprintf(includedir, sizeof includedir, "-I%s/include", root);
+    snprintf(cxxdir, sizeof cxxdir, "-I%s/cxx", root);
+    snprintf(sdkdir, sizeof sdkdir, "-I%s", sdk);
+    char *args[MAX_INPUTS + 40];
+    int n = 0;
+    args[n++] = program;
+    args[n++] = "-quiet";
+    if (pic) args[n++] = "-fPIC";
+    for (int i = 0; i < flags; ++i) args[n++] = front_flags[i];
+    args[n++] = "-nostdinc";
+    if (stdinc && deps) {
+        /* The SDK and compiler headers are system dependencies. Keep
+         * explicit -I paths ahead of them for both -MD and -MMD. */
+        if (cpp && stdcpp) {
+            args[n++] = "-isystem";
+            args[n++] = cxxdir + 2;
+        }
+        args[n++] = "-isystem";
+        args[n++] = includedir + 2;
+        args[n++] = "-isystem";
+        args[n++] = sdkdir + 2;
+        if (strcmp(sdk, SYSTEM_SDK "/include")) {
+            args[n++] = "-isystem";
+            args[n++] = SYSTEM_SDK "/include";
+        }
+    } else if (stdinc) {
+        if (cpp && stdcpp) args[n++] = cxxdir;
+        args[n++] = includedir;
+        args[n++] = sdkdir;
+        if (strcmp(sdk, SYSTEM_SDK "/include")) args[n++] = "-I" SYSTEM_SDK "/include";
+    }
+    if (deps) {
+        /* GCC 4.2 cc1 takes the output filename directly after -M[D]. */
+        args[n++] = deps;
+        args[n++] = dep_temp;
+        args[n++] = target_option;
+        args[n++] = target;
+        if (phony) args[n++] = "-MP";
+    }
+    if (mode == PREPROCESS || kind == ASM_CPP) args[n++] = "-E";
+    if (kind == ASM_CPP) args[n++] = "-lang-asm";
+    else if (debug) args[n++] = "-gdwarf-2";
+    /* Avoid unwind directives, mergeable section flags and optional skip
+     * operands to .p2align unsupported by the bootstrap assembler. */
+    args[n++] = "-fno-asynchronous-unwind-tables";
+    args[n++] = "-fno-unwind-tables";
+    args[n++] = "-fno-merge-constants";
+    args[n++] = "-fno-reorder-functions";
+    /* GCC 4.2's x86 backend treats zero (including -fno-align-loops)
+     * as "use processor defaults". Request byte alignment explicitly. */
+    args[n++] = "-falign-functions=1";
+    args[n++] = "-falign-loops=1";
+    args[n++] = "-falign-jumps=1";
+    args[n++] = "-falign-labels=1";
+    args[n++] = "-fno-common";
+    if (cpp) {
+        args[n++] = "-fno-exceptions";
+        args[n++] = "-fno-rtti";
+        args[n++] = "-fno-weak";
+        args[n++] = "-fno-use-cxa-atexit";
+    }
+    if (path) {
+        args[n++] = "-o";
+        args[n++] = path;
+    }
+    args[n++] = source;
+    args[n] = NULL;
+    return run(args);
+}
+
+static int temporary_error(const char *op, const char *kind, const char *path, int error) {
+    fprintf(stderr, "gcc: %s temporary %s %s: %s (errno=%d)\n",
+            op, kind, path, strerror(error), error);
+    errno = error;
+    return 1;
+}
+
+/* TinyCC selects assembly by suffix. Reserve the exact name with O_EXCL:
+ * SrvrOS mkstemp can reuse an unlinked base while its .s or .o is still
+ * needed for the link. Skip leftovers and concurrent reservations. */
+static int temporary(const char *out, char *path, const char *suffix, const char *kind) {
+    static unsigned serial;
+    unsigned start = (unsigned)getpid() * (2 * MAX_INPUTS);
+    for (int attempt = 0; attempt < 10000; ++attempt) {
+        int n = suffix ? snprintf(path, PATH_BYTES, "%s.%06u%s", out,
+                                  (start + serial++) % 1000000, suffix)
+                       : snprintf(path, PATH_BYTES, "%s.XXXXXX", out);
+        if (n < 0 || n >= PATH_BYTES)
+            return temporary_error("name", kind, out, n < 0 ? errno : ENAMETOOLONG);
+        int fd = suffix ? open(path, O_CREAT | O_EXCL | O_WRONLY, 0644) : mkstemp(path);
+        if (fd < 0) {
+            if (suffix && errno == EEXIST) continue;
+            return temporary_error(suffix ? "open" : "mkstemp", kind, path, errno);
+        }
+        if (!close(fd)) return 0;
+        int saved = errno;
+        unlink(path);
+        return temporary_error("close", kind, path, saved);
+    }
+    return temporary_error("open", kind, path, EEXIST);
+}
+
+/* Both SDK builders stage this driver as a standalone source. Keep the old
+ * rule until the object rename commits. SrvrOS can report an I/O error
+ * after publishing a rename, in which case the source name is gone. */
+static int publish_pair(const char *object, const char *out, int new_output,
+                        const char *rule, const char *dep) {
+    struct stat st;
+    char backup[PATH_BYTES];
+    int old = !stat(dep, &st);
+    if (old) {
+        if (temporary(dep, backup, NULL, "dependency backup")) return 1;
+        if (rename(dep, backup)) {
+            if (stat(dep, &st) && errno == ENOENT) goto restore;
+            unlink(backup);
+            return 1;
+        }
+    } else if (errno != ENOENT) return 1;
+
+    if (rename(rule, dep)) goto restore;
+    /* Two spellings of a new file have no inode to compare until now. */
+    if (new_output && !stat(out, &st)) goto restore;
+    int failed = rename(object, out);
+    if (failed && (!stat(object, &st) || errno != ENOENT)) goto restore;
+    if (old) unlink(backup);
+    return failed != 0;
+
+restore:
+    if (!old) unlink(dep);
+    else if (rename(backup, dep))
+        fprintf(stderr, "cannot restore %s from %s\n", dep, backup);
+    return 1;
+}
+
+static int assemble(char *source, char *object, int asm_input) {
+    char gas[PATH_BYTES];
+    snprintf(gas, sizeof gas, "%s/bin/gas", gnu_sdk);
+    char *args[] = {gas, "--64", "-o", object, source, NULL, NULL};
+    if (asm_input && debug) args[5] = "--gdwarf-2";
+    return run(args);
+}
+
+static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *soname) {
+    char ld[PATH_BYTES], script[PATH_BYTES], crt[PATH_BYTES], libpath[PATH_BYTES];
+    char libc[PATH_BYTES], ui[PATH_BYTES];
+    snprintf(ld, sizeof ld, "%s/bin/gld", gnu_sdk);
+    snprintf(script, sizeof script, "%s/app.ld", root);
+#ifdef SRVRPORTS
+    const char *runtime = SYSTEM_SDK;
+#else
+    const char *runtime = gnu_sdk;
+#endif
+    snprintf(crt, sizeof crt, "%s/lib/crt.o", runtime);
+    snprintf(libpath, sizeof libpath, "-L%s/lib", runtime);
+    snprintf(libc, sizeof libc, "%s/lib/libc.a", runtime);
+    snprintf(ui, sizeof ui, "%s/lib/libsrvrui.a", runtime);
+    char *args[MAX_INPUTS + 20];
+    int n = 0;
+    args[n++] = ld;
+    if (soname) {
+        /* The loader resolves sibling sonames and binds all slots before
+         * publishing a handle. Do not use the static executable script. */
+        args[n++] = "-shared";
+        args[n++] = "--hash-style=sysv";
+        args[n++] = "-soname";
+        args[n++] = soname;
+        args[n++] = "-z";
+        args[n++] = "now";
+        args[n++] = "-z";
+        args[n++] = "text";
+        args[n++] = "-z";
+        args[n++] = "relro";
+        args[n++] = "-z";
+        args[n++] = "noexecstack";
+    } else args[n++] = "-static";
+    args[n++] = "-z";
+    args[n++] = "max-page-size=4096";
+    if (!soname) {
+        args[n++] = "-T";
+        args[n++] = script;
+    }
+    args[n++] = "-o";
+    args[n++] = out;
+    if (!nostdlib) args[n++] = crt;
+    for (int i = 0; i < count; ++i)
+        if (strcmp(inputs[i], "-nostdlib") && strcmp(inputs[i], "-static"))
+            args[n++] = inputs[i];
+    if (!soname) args[n++] = libpath;
+    if (!nostdlib) {
+        args[n++] = "--start-group";
+        args[n++] = ui;
+        args[n++] = libc;
+        args[n++] = "--end-group";
+    }
+    args[n] = NULL;
+    return run(args);
+}
+
+int main(int argc, char **argv) {
+    const char *name = strrchr(argv[0], '/');
+    int cpp = !strcmp(name ? name + 1 : argv[0], "g++");
+    if (argc == 2) {
+        if (!strcmp(argv[1], "-dumpversion") || !strcmp(argv[1], "-dumpfullversion")) {
+            puts("4.2.4");
+            return 0;
+        }
+        if (!strcmp(argv[1], "-dumpmachine")) {
+            puts("x86_64-srvros");
+            return 0;
+        }
+        if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v")) {
+            printf("SrvrOS %s (GCC 4.2.4, TinyCC by default, optional GNU Binutils)\n",
+                   cpp ? "g++" : "gcc");
+            return 0;
+        }
+    }
+    if (argc > MAX_INPUTS) return usage();
+    root = getenv("SRVROS_GCC_ROOT");
+    if (!root || !*root) root = GCC_ROOT;
+    sdk = getenv("SRVROS_INCLUDE");
+    if (!sdk || !*sdk) sdk = SDK_HEADERS;
+    gnu_sdk = getenv("SRVROS_GNU_SDK");
+    if (!gnu_sdk || !*gnu_sdk) gnu_sdk = GNU_ROOT;
+    if (strlen(root) > PATH_BYTES - 24 || strlen(sdk) > PATH_BYTES - 3 ||
+        strlen(gnu_sdk) > PATH_BYTES - 24) return usage();
+    char *cc = getenv("SRVROS_CC");
+#ifdef SRVRPORTS
+    if (!cc || !*cc) cc = SRVROS_FS_ROOT "/fat/bin/cc";
+#else
+    if (!cc || !*cc) cc = access("/devkit/sdk/bin/cc", X_OK) ? "cc" : "/devkit/sdk/bin/cc";
+#endif
+
+    char *input[MAX_INPUTS], *out = NULL, implicit[PATH_BYTES];
+    enum kind types[MAX_INPUTS];
+    char *depfile = NULL, depname[PATH_BYTES];
+    int count = 0, files = 0, support = cpp, nostdlib = 0;
+    int shared = 0, dso_input = 0, force_static = 0;
+    enum mode mode = LINK;
+    for (int i = 1; i < argc; ++i) {
+        char *a = argv[i];
+        if (!strcmp(a, "-o") && !out && i + 1 < argc) out = argv[++i];
+        else if (!strcmp(a, "-c") && mode == LINK) mode = COMPILE;
+        else if (!strcmp(a, "-S") && mode == LINK) mode = ASSEMBLY;
+        else if (!strcmp(a, "-E") && mode == LINK) mode = PREPROCESS;
+        else if (!strcmp(a, "-fuse-ld=bfd")) gnu = 1;
+        else if (!strcmp(a, "-fPIC") || !strcmp(a, "-fpic")) pic = 1;
+        else if (!strcmp(a, "-shared")) shared = 1;
+        else if (!strcmp(a, "-g") || !strcmp(a, "-gdwarf-2")) debug = 1;
+        else if (!strcmp(a, "-g0")) debug = 0;
+        else if (!strcmp(a, "-MP")) phony = 1;
+        else if (!strcmp(a, "-MD") || !strcmp(a, "-MMD")) deps = a;
+        else if (!strncmp(a, "-MF", 3) || !strncmp(a, "-MT", 3) || !strncmp(a, "-MQ", 3)) {
+            char *value = a[3] ? a + 3 : (++i < argc ? argv[i] : NULL);
+            if (!value || !*value || strpbrk(value, "\r\n")) return usage();
+            if (a[2] == 'F') {
+                if (depfile || !strcmp(value, "-")) return usage();
+                depfile = value;
+            } else {
+                if (target) return usage();
+                target = value;
+                target_option = a[2] == 'T' ? "-MT" : "-MQ";
+            }
+        } else if (!strcmp(a, "-nostdinc")) stdinc = 0;
+        else if (!strcmp(a, "-nostdinc++")) stdcpp = 0;
+        else if (!strcmp(a, "-nostdlib++")) support = 0;
+        else if (!strcmp(a, "-static") || !strcmp(a, "-nostdlib") ||
+                 ((!strncmp(a, "-L", 2) || !strncmp(a, "-l", 2)) && a[2])) {
+            if (!strcmp(a, "-static")) force_static = 1;
+            if (!strcmp(a, "-nostdlib")) {
+                support = 0;
+                nostdlib = 1;
+            }
+            types[count] = LINK_INPUT;
+            input[count++] = a;
+        } else if (!strncmp(a, "-O", 2) || !strncmp(a, "-std=", 5) ||
+                   !strncmp(a, "-W", 2) || !strcmp(a, "-pedantic") ||
+                   !strcmp(a, "-fno-exceptions") || !strcmp(a, "-fno-rtti") ||
+                   !strcmp(a, "-fno-builtin") || !strcmp(a, "-fno-threadsafe-statics") ||
+                   !strcmp(a, "-ffreestanding") || !strcmp(a, "-fno-stack-protector") ||
+                   !strcmp(a, "-fno-strict-aliasing") || !strcmp(a, "-fno-weak"))
+            front_flags[flags++] = a;
+        else if (!strncmp(a, "-I", 2) || !strncmp(a, "-D", 2) || !strncmp(a, "-U", 2)) {
+            front_flags[flags++] = a;
+            if (!a[2]) {
+                if (++i >= argc) return usage();
+                front_flags[flags++] = argv[i];
+            }
+        } else {
+            const char *ext = strrchr(a, '.');
+            if (*a == '-' || !ext) return usage();
+            if (!strcmp(ext, ".c")) types[count] = cpp ? CPP_SOURCE : C_SOURCE;
+            else if (!strcmp(ext, ".cpp") || !strcmp(ext, ".cc") || !strcmp(ext, ".cxx") ||
+                     !strcmp(ext, ".C")) types[count] = CPP_SOURCE;
+            else if (!strcmp(ext, ".s")) types[count] = ASM_SOURCE;
+            else if (!strcmp(ext, ".S")) types[count] = ASM_CPP;
+            else if (!strcmp(ext, ".o") || !strcmp(ext, ".a")) types[count] = LINK_INPUT;
+            else if (!strcmp(ext, ".so")) {
+                dso_input = 1;
+                types[count] = LINK_INPUT;
+            } else return usage();
+            input[count++] = a;
+            ++files;
+        }
+    }
+    if (!files || (out && !*out) || (dso_input && !shared)) return usage();
+    char *soname = NULL;
+    if (shared) {
+        if (!gnu || !out || mode != LINK || force_static) return usage();
+        soname = strrchr(out, '/');
+        soname = soname ? soname + 1 : out;
+        if (!*soname || *soname == '.' ||
+            soname[strspn(soname, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+.-")])
+            return usage();
+        support = 0;
+        nostdlib = 1;
+        pic = 1;
+    }
+    if (pic && !gnu && mode != ASSEMBLY) return usage();
+    if (mode != LINK && (count != 1 || types[0] == LINK_INPUT ||
+                         (types[0] >= ASM_SOURCE && mode != COMPILE))) return usage();
+    if (debug && !gnu && mode != ASSEMBLY) return usage();
+    if (deps && (mode != COMPILE || types[0] == ASM_SOURCE ||
+                 (types[0] == ASM_CPP && !gnu))) return usage();
+    if (!deps && (depfile || target || phony)) return usage();
+    if (!out && mode == PREPROCESS)
+        return compile(input[0], NULL, types[0], mode);
+    if (!out && mode == LINK) out = "a.out";
+    if (!out) {
+        const char *base = strrchr(input[0], '/');
+        base = base ? base + 1 : input[0];
+        if (strlen(base) + 3 >= sizeof implicit) return usage();
+        strcpy(implicit, base);
+        strcpy(strrchr(implicit, '.'), mode == COMPILE ? ".o" : ".s");
+        out = implicit;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (input[i][0] != '-' && same_file(out, input[i])) {
+            fputs("gcc: refusing to overwrite input\n", stderr);
+            return 1;
+        }
+    }
+    struct stat st;
+    int new_output = stat(out, &st);
+    if (deps) {
+        if (!depfile) {
+            const char *slash = strrchr(out, '/'), *dot = strrchr(out, '.');
+            size_t len = dot && (!slash || dot > slash) ? (size_t)(dot - out) : strlen(out);
+            if (len + 3 > sizeof depname) return usage();
+            memcpy(depname, out, len);
+            strcpy(depname + len, ".d");
+            depfile = depname;
+        }
+        if ((!new_output && !S_ISREG(st.st_mode)) ||
+            (!stat(depfile, &st) && !S_ISREG(st.st_mode)) ||
+            same_file(depfile, out) || same_file(depfile, input[0])) {
+            fputs("gcc: invalid dependency or object output\n", stderr);
+            return 1;
+        }
+        if (!target) target = out;
+    }
+
+    if (mode == ASSEMBLY || mode == PREPROCESS) {
+        char path[PATH_BYTES];
+        if (temporary(out, path, ".s", "assembly")) return 1;
+        int result = compile(input[0], path, types[0], mode);
+        if (!result && rename(path, out)) {
+            perror("gcc: cannot install output");
+            result = 1;
+        }
+        if (result) unlink(path);
+        return result;
+    }
+
+    char *args[MAX_INPUTS + 8], runtime[PATH_BYTES], staged[PATH_BYTES];
+    int n = 0, made = 0, result = 0;
+    /* Keep the last successful object and dependency file through a
+     * compiler or assembler failure. gld may remove a failed output. */
+    char *output = out;
+    if (gnu || deps) {
+        if (temporary(out, staged, NULL, "output")) return 1;
+        output = staged;
+    }
+    if (deps && temporary(depfile, dep_temp, NULL, "dependencies")) {
+        unlink(output);
+        return 1;
+    }
+    if (!gnu) {
+        args[n++] = cc;
+        if (mode == COMPILE) args[n++] = "-c";
+        args[n++] = "-o";
+        args[n++] = output;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (types[i] == LINK_INPUT || (!gnu && types[i] >= ASM_SOURCE)) {
+            args[n++] = input[i];
+            continue;
+        }
+        char assembly[PATH_BYTES];
+        char *path = input[i];
+        if (types[i] != ASM_SOURCE) {
+            path = gnu ? assembly : temp[made];
+            if (temporary(out, path, ".s", "assembly")) {
+                result = 1;
+                break;
+            }
+            if (!gnu) ++made;
+            result = compile(input[i], path, types[i], mode);
+        }
+        if (gnu) {
+            char *object = output;
+            if (!result && mode == LINK) {
+                object = temp[made];
+                if (temporary(out, object, ".o", "object")) {
+                    result = 1;
+                } else {
+                    ++made;
+                    args[n++] = object;
+                }
+            }
+            if (!result) result = assemble(path, object, types[i] >= ASM_SOURCE);
+            if (path == assembly) unlink(path);
+        } else {
+            args[n++] = path;
+        }
+        if (result) break;
+    }
+    if (!result && (!gnu || mode == LINK)) {
+        if (mode == LINK && support) {
+            snprintf(runtime, sizeof runtime, "%s/support.o", root);
+            args[n++] = runtime;
+        }
+        args[n] = NULL;
+        result = gnu ? gnu_link(output, args, n, nostdlib, soname) : run(args);
+    }
+    while (made) unlink(temp[--made]);
+    if (!result && output == staged && chmod(staged, mode == LINK && !shared ? 0755 : 0644)) {
+        perror("gcc: cannot set output mode");
+        result = 1;
+    }
+    if (deps) {
+        if (!result && (stat(dep_temp, &st) || !st.st_size || chmod(dep_temp, 0644) ||
+                        publish_pair(staged, out, new_output, dep_temp, depfile))) {
+            fprintf(stderr, "gcc: cannot install %s and %s\n", out, depfile);
+            result = 1;
+        }
+        if (result) unlink(dep_temp);
+    } else if (output == staged && !result && rename(staged, out)) {
+        perror("gcc: cannot install output");
+        result = 1;
+    }
+    if (output == staged && result) unlink(staged);
+    return result;
+}

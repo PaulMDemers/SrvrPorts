@@ -1,0 +1,64 @@
+--- a/bin/aclocal.in
++++ b/bin/aclocal.in
+@@ -1 +1 @@
+-#!@PERL@
++#!/out/local/bin/perl
+@@ -3 +3 @@
+-# @configure_input@
++# SrvrOS static SDK
+@@ -28 +28 @@
+-  unshift (@INC, '@datadir@/@PACKAGE@-@APIVERSION@')
++  unshift (@INC, '/out/local/share/automake-1.17')
+@@ -68,2 +68,2 @@
+-my @automake_includes = ('@datadir@/aclocal-' . $APIVERSION);
+-my @system_includes = ('@datadir@/aclocal');
++my @automake_includes = ('/out/local/share/aclocal-' . $APIVERSION);
++my @system_includes = ('/out/local/share/aclocal');
+@@ -772 +772 @@
+-  my $traces = ($ENV{AUTOM4TE} || '@am_AUTOM4TE@');
++  my $traces = ($ENV{AUTOM4TE} || '/out/local/bin/autom4te');
+@@ -1085,2 +1085,2 @@
+-Report bugs to <@PACKAGE_BUGREPORT@>.
+-GNU Automake home page: <@PACKAGE_URL@>.
++Report bugs to <bug-automake@gnu.org>.
++GNU Automake home page: <https://www.gnu.org/software/automake/>.
+--- a/bin/automake.in
++++ b/bin/automake.in
+@@ -1 +1 @@
+-#!@PERL@
++#!/out/local/bin/perl
+@@ -3 +3 @@
+-# @configure_input@
++# SrvrOS static SDK
+@@ -31 +31 @@
+-  unshift (@INC, '@datadir@/@PACKAGE@-@APIVERSION@')
++  unshift (@INC, '/out/local/share/automake-1.17')
+@@ -41 +41 @@
+-  $ENV{'SHELL'} = '@SHELL@' if exists $ENV{'DJDIR'};
++  $ENV{'SHELL'} = '/out/local/bin/dash' if exists $ENV{'DJDIR'};
+@@ -5317 +5317 @@
+-  my $traces = ($ENV{AUTOCONF} || '@am_AUTOCONF@') . " ";
++  my $traces = ($ENV{AUTOCONF} || '/out/local/bin/autoconf') . " ";
+@@ -8266,2 +8266,2 @@
+-Report bugs to <@PACKAGE_BUGREPORT@>.
+-GNU Automake home page: <@PACKAGE_URL@>.
++Report bugs to <bug-automake@gnu.org>.
++GNU Automake home page: <https://www.gnu.org/software/automake/>.
+--- a/lib/Automake/Config.in
++++ b/lib/Automake/Config.in
+@@ -3 +3 @@
+-# @configure_input@
++# SrvrOS static SDK
+@@ -32,6 +32,6 @@
+-our $APIVERSION = '@APIVERSION@';
+-our $PACKAGE = '@PACKAGE@';
+-our $PACKAGE_BUGREPORT = '@PACKAGE_BUGREPORT@';
+-our $VERSION = '@VERSION@';
+-our $RELEASE_YEAR = '@RELEASE_YEAR@';
+-our $libdir = $ENV{"AUTOMAKE_LIBDIR"} || '@datadir@/@PACKAGE@-@APIVERSION@';
++our $APIVERSION = '1.17';
++our $PACKAGE = 'automake';
++our $PACKAGE_BUGREPORT = 'bug-automake@gnu.org';
++our $VERSION = '1.17';
++our $RELEASE_YEAR = '2024';
++our $libdir = $ENV{"AUTOMAKE_LIBDIR"} || '/out/local/share/automake-1.17';

@@ -1,0 +1,14 @@
+#define PACKAGE_NAME "pkgconf"
+#define PACKAGE_VERSION "2.5.1"
+#define PACKAGE_BUGREPORT "https://todo.sr.ht/~kaniini/pkgconf"
+#define PKG_DEFAULT_PATH "/build/sdk/lib/pkgconfig:/fat/sdk/lib/pkgconfig"
+#define PERSONALITY_PATH "/build/sdk/lib/pkgconfig/personality.d"
+#define SYSTEM_INCLUDEDIR "/build/sdk/include:/fat/sdk/include"
+#define SYSTEM_LIBDIR "/build/sdk/lib:/fat/sdk/lib"
+#define HAVE_STRNDUP 1
+#define HAVE_DECL_STRNDUP 1
+#define HAVE_DECL_STRLCAT 0
+#define HAVE_DECL_STRLCPY 0
+#define HAVE_DECL_REALLOCARRAY 0
+#define HAVE_DECL_PLEDGE 0
+#define HAVE_DECL_UNVEIL 0

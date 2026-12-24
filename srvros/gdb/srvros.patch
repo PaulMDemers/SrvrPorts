@@ -1,0 +1,168 @@
+--- a/gdb/breakpoint.h
++++ b/gdb/breakpoint.h
+@@ -497,1 +497,21 @@
+-/* This structure is a collection of function pointers that, if available,
++/* The possible return values for print_bpstat, print_it_normal,
++   print_it_done, print_it_noop.  */
++enum print_stop_action
++  {
++    /* We printed nothing or we need to do some more analysis.  */
++    PRINT_UNKNOWN = -1,
++
++    /* We printed something, and we *do* desire that something to be
++       followed by a location.  */
++    PRINT_SRC_AND_LOC,
++
++    /* We printed something, and we do *not* desire that something to
++       be followed by a location.  */
++    PRINT_SRC_ONLY,
++
++    /* We already printed all we needed to print, don't print anything
++       else.  */
++    PRINT_NOTHING
++  };
++
++/* This structure is a collection of function pointers that, if available,
+@@ -987,6 +1006,0 @@
+-/* The possible return values for print_bpstat, print_it_normal,
+-   print_it_done, print_it_noop.  */
+-enum print_stop_action
+-  {
+-    /* We printed nothing or we need to do some more analysis.  */
+-    PRINT_UNKNOWN = -1,
+@@ -994,12 +1007,0 @@
+-    /* We printed something, and we *do* desire that something to be
+-       followed by a location.  */
+-    PRINT_SRC_AND_LOC,
+-
+-    /* We printed something, and we do *not* desire that something to
+-       be followed by a location.  */
+-    PRINT_SRC_ONLY,
+-
+-    /* We already printed all we needed to print, don't print anything
+-       else.  */
+-    PRINT_NOTHING
+-  };
+--- a/gdb/cli/cli-cmds.c
++++ b/gdb/cli/cli-cmds.c
+@@ -1321,1 +1321,1 @@
+-  static const char usage[] = N_("Usage: alias [-a] [--] ALIAS = COMMAND");
++  static const char *usage = N_("Usage: alias [-a] [--] ALIAS = COMMAND");
+--- a/gdb/gdbarch.h
++++ b/gdb/gdbarch.h
+@@ -237,1 +237,19 @@
+-extern int gdbarch_pseudo_register_read_p (struct gdbarch *gdbarch);
++extern int gdbarch_pseudo_register_read_p (struct gdbarch *gdbarch);
++
++enum register_status
++  {
++    /* The register value is not in the cache, and we don't know yet
++       whether it's available in the target (or traceframe).  */
++    REG_UNKNOWN = 0,
++
++    /* The register value is valid and cached.  */
++    REG_VALID = 1,
++
++    /* The register value is unavailable.  E.g., we're inspecting a
++       traceframe, and this register wasn't collected.  Note that this
++       is different a different "unavailable" from saying the register
++       does not exist in the target's architecture --- in that case,
++       the target should have given us a target description that does
++       not include the register in the first place.  */
++    REG_UNAVAILABLE = -1
++  };
+--- a/gdb/i386-tdep.c
++++ b/gdb/i386-tdep.c
+@@ -7791,1 +7791,1 @@
+-  set_gdbarch_register_reggroup_p (gdbarch, tdep->register_reggroup_p);
++  set_gdbarch_register_reggroup_p (gdbarch, (gdbarch_register_reggroup_p_ftype *) tdep->register_reggroup_p);
+--- a/gdb/regcache.h
++++ b/gdb/regcache.h
+@@ -47,5 +46,0 @@
+-enum register_status
+-  {
+-    /* The register value is not in the cache, and we don't know yet
+-       whether it's available in the target (or traceframe).  */
+-    REG_UNKNOWN = 0,
+@@ -53,11 +47,0 @@
+-    /* The register value is valid and cached.  */
+-    REG_VALID = 1,
+-
+-    /* The register value is unavailable.  E.g., we're inspecting a
+-       traceframe, and this register wasn't collected.  Note that this
+-       is different a different "unavailable" from saying the register
+-       does not exist in the target's architecture --- in that case,
+-       the target should have given us a target description that does
+-       not include the register in the first place.  */
+-    REG_UNAVAILABLE = -1
+-  };
+--- a/readline/complete.c
++++ b/readline/complete.c
+@@ -2046,1 +2046,2 @@
+-      setpwent ();
++#ifdef HAVE_GETPWENT
++      setpwent ();
+@@ -2047,1 +2048,2 @@
+-    }
++#endif
++    }
+--- a/readline/nls.c
++++ b/readline/nls.c
+@@ -51,1 +51,2 @@
+-#include "rlprivate.h"
++#include "rlprivate.h"
++#include "xmalloc.h"
+--- a/readline/rltty.c
++++ b/readline/rltty.c
+@@ -45,1 +45,10 @@
+-#include "readline.h"
++#ifndef IXON
++#define IXON 0
++#define IXOFF 0
++#define INLCR 0
++#define ISTRIP 0
++#define INPCK 0
++#define CSIZE 0
++#define CS8 0
++#endif
++#include "readline.h"
+@@ -373,1 +382,2 @@
+-  _rl_quit_char = _rl_tty_chars.t_quit = tiop->c_cc[VQUIT];
++#ifdef VQUIT
++  _rl_quit_char = _rl_tty_chars.t_quit = tiop->c_cc[VQUIT];
+@@ -374,1 +384,4 @@
+-#ifdef VSUSP
++#else
++  _rl_quit_char = _rl_tty_chars.t_quit = _POSIX_VDISABLE;
++#endif
++#ifdef VSUSP
+@@ -732,1 +745,2 @@
+-  tcflow (fildes, TCOON);		/* Simulate a ^Q. */
++#ifdef TCOON
++  tcflow (fildes, TCOON);		/* Simulate a ^Q. */
+@@ -733,1 +747,4 @@
+-#    endif /* !ksr1 */
++#else
++  return -1;
++#endif
++#    endif /* !ksr1 */
+@@ -766,1 +783,2 @@
+-  tcflow (fildes, TCOOFF);
++#ifdef TCOON
++  tcflow (fildes, TCOOFF);
+@@ -767,1 +785,4 @@
+-# else
++#else
++  return -1;
++#endif
++# else
+--- a/readline/signals.c
++++ b/readline/signals.c
+@@ -195,1 +195,2 @@
+-    case SIGTTIN:
++#ifdef SIGTTIN
++    case SIGTTIN:
+@@ -196,1 +197,2 @@
+-#endif /* SIGTSTP */
++#endif
++#endif /* SIGTSTP */

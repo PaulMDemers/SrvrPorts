@@ -1,0 +1,121 @@
+--- a/libarchive/archive_version_details.c
++++ b/libarchive/archive_version_details.c
+@@ -220 +219,0 @@
+-		archive_libb2_version(&str);
+--- a/libarchive/archive_write_add_filter_by_name.c
++++ b/libarchive/archive_write_add_filter_by_name.c
+@@ -47,4 +46,0 @@
+-	{ "b64encode",		archive_write_add_filter_b64encode },
+-	{ "bzip2",		archive_write_add_filter_bzip2 },
+-	{ "compress",		archive_write_add_filter_compress },
+-	{ "grzip",		archive_write_add_filter_grzip },
+@@ -52,8 +47,0 @@
+-	{ "lrzip",		archive_write_add_filter_lrzip },
+-	{ "lz4",		archive_write_add_filter_lz4 },
+-	{ "lzip",		archive_write_add_filter_lzip },
+-	{ "lzma",		archive_write_add_filter_lzma },
+-	{ "lzop",		archive_write_add_filter_lzop },
+-	{ "uuencode",		archive_write_add_filter_uuencode },
+-	{ "xz",			archive_write_add_filter_xz },
+-	{ "zstd",		archive_write_add_filter_zstd },
+--- a/libarchive/archive_write_set_format.c
++++ b/libarchive/archive_write_set_format.c
+@@ -44,12 +43,0 @@
+-	{ ARCHIVE_FORMAT_7ZIP,		archive_write_set_format_7zip },
+-	{ ARCHIVE_FORMAT_CPIO,		archive_write_set_format_cpio },
+-	{ ARCHIVE_FORMAT_CPIO_BIN_LE,	archive_write_set_format_cpio_bin },
+-	{ ARCHIVE_FORMAT_CPIO_PWB,	archive_write_set_format_cpio_pwb },
+-	{ ARCHIVE_FORMAT_CPIO_POSIX,	archive_write_set_format_cpio_odc },
+-	{ ARCHIVE_FORMAT_CPIO_SVR4_NOCRC,	archive_write_set_format_cpio_newc },
+-	{ ARCHIVE_FORMAT_ISO9660,	archive_write_set_format_iso9660 },
+-	{ ARCHIVE_FORMAT_MTREE,		archive_write_set_format_mtree },
+-	{ ARCHIVE_FORMAT_RAW,		archive_write_set_format_raw },
+-	{ ARCHIVE_FORMAT_SHAR,		archive_write_set_format_shar },
+-	{ ARCHIVE_FORMAT_SHAR_BASE,	archive_write_set_format_shar },
+-	{ ARCHIVE_FORMAT_SHAR_DUMP,	archive_write_set_format_shar_dump },
+@@ -62,3 +49,0 @@
+-	{ ARCHIVE_FORMAT_WARC,		archive_write_set_format_warc },
+-	{ ARCHIVE_FORMAT_XAR,		archive_write_set_format_xar },
+-	{ ARCHIVE_FORMAT_ZIP,		archive_write_set_format_zip },
+--- a/libarchive/archive_write_set_format_by_name.c
++++ b/libarchive/archive_write_set_format_by_name.c
+@@ -46,6 +45,0 @@
+-	{ "7zip",	archive_write_set_format_7zip },
+-	{ "ar",		archive_write_set_format_ar_bsd },
+-	{ "arbsd",	archive_write_set_format_ar_bsd },
+-	{ "argnu",	archive_write_set_format_ar_svr4 },
+-	{ "arsvr4",	archive_write_set_format_ar_svr4 },
+-	{ "bin",	archive_write_set_format_cpio_bin },
+@@ -53,2 +46,0 @@
+-	{ "cd9660",	archive_write_set_format_iso9660 },
+-	{ "cpio",	archive_write_set_format_cpio },
+@@ -56,7 +47,0 @@
+-	{ "iso",	archive_write_set_format_iso9660 },
+-	{ "iso9660",	archive_write_set_format_iso9660 },
+-	{ "mtree",	archive_write_set_format_mtree },
+-	{ "mtree-classic",	archive_write_set_format_mtree_classic },
+-	{ "newc",	archive_write_set_format_cpio_newc },
+-	{ "odc",	archive_write_set_format_cpio_odc },
+-	{ "oldtar",	archive_write_set_format_v7tar },
+@@ -66,2 +50,0 @@
+-	{ "pwb",	archive_write_set_format_cpio_pwb },
+-	{ "raw",	archive_write_set_format_raw },
+@@ -69,2 +51,0 @@
+-	{ "shar",	archive_write_set_format_shar },
+-	{ "shardump",	archive_write_set_format_shar_dump },
+@@ -72,5 +52,0 @@
+-	{ "v7tar",	archive_write_set_format_v7tar },
+-	{ "v7",		archive_write_set_format_v7tar },
+-	{ "warc",	archive_write_set_format_warc },
+-	{ "xar",	archive_write_set_format_xar },
+-	{ "zip",	archive_write_set_format_zip },
+--- a/tar/bsdtar.c
++++ b/tar/bsdtar.c
+@@ -239 +239 @@
+-#ifndef _WIN32
++#if !defined(_WIN32) && !defined(SRVROS_BSDTAR)
+@@ -1099,2 +1099,2 @@
+-	"  -z, -j, -J, --lzma  Compress archive with gzip/bzip2/xz/lzma\n"
+-	"  --format {ustar|pax|cpio|shar}  Select archive format\n"
++	"  -z    Compress archive with gzip\n"
++	"  --format {ustar|pax|gnutar}  Select archive format\n"
+--- a/tar/creation_set.c
++++ b/tar/creation_set.c
+@@ -123 +123 @@
+-	int cnt = 0, i;
++	int i;
+@@ -127,6 +127,4 @@
+-			archive_read_support_filter_program(a,
+-			    cset->filters[i].filter_name);
+-			++cnt;
+-		}
+-	}
+-	return (cnt);
++			lafe_errc(1, 0, "External filters unavailable");
++		}
++	}
++	return (0);
+@@ -143,2 +141 @@
+-			r = archive_write_add_filter_program(a,
+-				cset->filters[i].filter_name);
++			lafe_errc(1, 0, "External filters unavailable");
+--- a/tar/read.c
++++ b/tar/read.c
+@@ -168,2 +168,2 @@
+-		archive_read_support_filter_all(a);
+-	archive_read_support_format_all(a);
++		archive_read_support_filter_gzip(a);
++	archive_read_support_format_tar(a);
+--- a/tar/write.c
++++ b/tar/write.c
+@@ -280 +280 @@
+-	archive_read_support_filter_all(a);
++	archive_read_support_filter_gzip(a);
+@@ -365 +365 @@
+-	archive_read_support_filter_all(a);
++	archive_read_support_filter_gzip(a);
+@@ -647,2 +647,2 @@
+-	archive_read_support_format_all(ina);
+-	archive_read_support_filter_all(ina);
++	archive_read_support_format_tar(ina);
++	archive_read_support_filter_gzip(ina);
