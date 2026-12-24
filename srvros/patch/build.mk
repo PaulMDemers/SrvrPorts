@@ -12,7 +12,11 @@ $(PATCH_DIR)/src/%.o: $(PATCH_DIR)/.prepared $(USER_SYSROOT_HEADERS) $(ZIG)
 	$(CC) $(PATCH_FLAGS) -c $(PATCH_DIR)/src/$*.c -o $@
 $(PATCH_DIR)/profile.o: ports/srvros/patch/profile.c ports/srvros/patch/profile.h $(PATCH_DIR)/.prepared $(USER_SYSROOT_HEADERS) $(ZIG)
 	$(CC) $(PATCH_FLAGS) -c $< -o $@
-$(PATCH_DIR)/libpatch.a: $(PATCH_GNULIB_OBJ)
+# The SDK implements these descriptor-relative calls. Retain the
+# rpl_* wrappers and rebuild stale archives without the old members.
+PATCH_GNULIB_OBJ := $(filter-out %-readlinkat.o %-symlinkat.o,$(PATCH_GNULIB_OBJ))
+$(PATCH_DIR)/libpatch.a: $(PATCH_GNULIB_OBJ) ports/srvros/patch/build.mk
+	rm -f $@
 	$(AR) rcs $@ $(PATCH_GNULIB_OBJ)
 $(USER_PATCH): $(ZIG) $(USER_CRT0_OBJ) $(PATCH_CORE_OBJ) $(PATCH_DIR)/profile.o $(PATCH_DIR)/libpatch.a $(USER_LIB_OBJ) userspace/app.ld
 	mkdir -p $(dir $@)

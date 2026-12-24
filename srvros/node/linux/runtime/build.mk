@@ -92,9 +92,9 @@ $(NODE_RUNTIME_BUILD)/node-gyp: $(NODE_RUNTIME_PORT)/gyp/launcher.c $(USER_LIB_A
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $@.o $(USER_LIB_A) -o $@
 
 .PHONY: node-gyp-image test-node-gyp
-node-gyp-image: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(NODE_RUNTIME_BUILD)/node-gyp $(USER_SH) $(USER_ENV) $(TCC_BUILD)/tcc
+node-gyp-image: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(NODE_RUNTIME_BUILD)/node-gyp $(USER_SH) $(USER_ENV) $(NODE_TCC_BUILD)/tcc
 	$(PYTHON) tools/node_gyp.py image --build $(NODE_RUNTIME_BUILD) --src $(V8_SRC) \
-	    --port $(NODE_RUNTIME_PORT)/gyp --tcc $(TCC_BUILD) --compiler-port $(TCC_PORT) --env $(USER_ENV) --sh $(USER_SH)
+	    --port $(NODE_RUNTIME_PORT)/gyp --tcc $(NODE_TCC_BUILD) --compiler-port $(NODE_TCC_PORT) --env $(USER_ENV) --sh $(USER_SH)
 
 test-node-gyp: node-gyp-image $(NODE_RUNTIME_ISO)
 	$(PYTHON) tools/node_gyp.py test --disk $(NODE_RUNTIME_BUILD)/gyp.exfat --iso $(NODE_RUNTIME_ISO) $(NODE_APP_FLAGS)
@@ -106,9 +106,9 @@ node-cxx-image: NODE_COMPILER_IMAGE_TOOL := tools/node_cxx.py
 node-registry-image: NODE_COMPILER_IMAGE_TOOL := tools/node_registry.py
 node-sqlite-image: NODE_COMPILER_IMAGE_TOOL := tools/node_sqlite.py
 node-better-sqlite3-image: NODE_COMPILER_IMAGE_TOOL := tools/node_better_sqlite3.py
-node-cxx-image node-registry-image node-sqlite-image node-better-sqlite3-image: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(NODE_RUNTIME_BUILD)/node-gyp $(USER_SH) $(USER_ENV) $(TCC_BUILD)/tcc $(CLANG_BUILD)/clang++ $(USER_SYSROOT)/.ready
+node-cxx-image node-registry-image node-sqlite-image node-better-sqlite3-image: $(NODE_RUNTIME_BUILD)/node.stripped $(NODE_RUNTIME_BUILD)/npm $(NODE_RUNTIME_BUILD)/node-gyp $(USER_SH) $(USER_ENV) $(NODE_TCC_BUILD)/tcc $(CLANG_BUILD)/clang++ $(USER_SYSROOT)/.ready
 	$(PYTHON) $(NODE_COMPILER_IMAGE_TOOL) image --build $(NODE_RUNTIME_BUILD) --src $(V8_SRC) \
-	    --port $(NODE_RUNTIME_PORT)/gyp --tcc $(TCC_BUILD) --compiler-port $(TCC_PORT) --env $(USER_ENV) --sh $(USER_SH) \
+	    --port $(NODE_RUNTIME_PORT)/gyp --tcc $(NODE_TCC_BUILD) --compiler-port $(NODE_TCC_PORT) --env $(USER_ENV) --sh $(USER_SH) \
 	    --clang $(CLANG_BUILD) --clang-port $(CLANG_PORT) --sysroot $(USER_SYSROOT)
 
 test-node-cxx: node-cxx-image $(NODE_RUNTIME_ISO)
