@@ -57,7 +57,11 @@ static int same_file(const char *out, const char *source) {
 #define SRVROS_FS_ROOT ""
 #endif
 #define SYSTEM_SDK SRVROS_FS_ROOT "/fat/sdk"
-#ifdef SRVRPORTS
+#ifdef SRVROS_GCC14
+#define GNU_ROOT SRVROS_FS_ROOT "/out/sdk/sdk"
+#define GCC_ROOT SRVROS_FS_ROOT "/out/sdk/work"
+#define SDK_HEADERS SYSTEM_SDK "/include"
+#elif defined(SRVRPORTS)
 #define GNU_ROOT SRVROS_FS_ROOT "/out/local"
 #define GCC_ROOT GNU_ROOT "/lib/gcc"
 #define SDK_HEADERS SYSTEM_SDK "/include"
@@ -79,7 +83,7 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
     int cpp = kind == CPP_SOURCE;
     char program[PATH_BYTES], includedir[PATH_BYTES], cxxdir[PATH_BYTES], sdkdir[PATH_BYTES];
     const char *frontends = root;
-#ifdef SRVRPORTS
+#if defined(SRVRPORTS) && !defined(SRVROS_GCC14)
     if (!strcmp(root, GCC_ROOT)) frontends = GNU_ROOT "/libexec/gcc";
 #endif
     snprintf(program, sizeof program, "%s/%s", frontends, cpp ? "cc1plus" : "cc1");
@@ -90,6 +94,10 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
     int n = 0;
     args[n++] = program;
     args[n++] = "-quiet";
+#ifdef SRVROS_GCC14
+    args[n++] = "-D__SRVROS__";
+    args[n++] = "-D__srvros__";
+#endif
     if (pic) args[n++] = "-fPIC";
     for (int i = 0; i < flags; ++i) args[n++] = front_flags[i];
     args[n++] = "-nostdinc";
@@ -284,9 +292,17 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
 int main(int argc, char **argv) {
     const char *name = strrchr(argv[0], '/');
     int cpp = !strcmp(name ? name + 1 : argv[0], "g++");
+#ifdef SRVROS_GCC14
+    gnu = 1;
+    const char *version = "14.4.0";
+    const char *tools = "GNU Binutils";
+#else
+    const char *version = "4.2.4";
+    const char *tools = "TinyCC by default, optional GNU Binutils";
+#endif
     if (argc == 2) {
         if (!strcmp(argv[1], "-dumpversion") || !strcmp(argv[1], "-dumpfullversion")) {
-            puts("4.2.4");
+            puts(version);
             return 0;
         }
         if (!strcmp(argv[1], "-dumpmachine")) {
@@ -294,8 +310,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-v")) {
-            printf("SrvrOS %s (GCC 4.2.4, TinyCC by default, optional GNU Binutils)\n",
-                   cpp ? "g++" : "gcc");
+            printf("SrvrOS %s (GCC %s, %s)\n", cpp ? "g++" : "gcc", version, tools);
             return 0;
         }
     }

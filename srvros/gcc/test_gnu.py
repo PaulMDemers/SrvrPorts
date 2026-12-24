@@ -51,8 +51,11 @@ def check_image(path, tls=True):
         stride, count = struct.unpack_from('<HH', header, 54)
         stream.seek(offset)
         segments = [struct.unpack_from('<IIQQQQQQ', stream.read(stride)) for _ in range(count)]
-    assert [s[:2] for s in segments] == [(1, 5), (1, 4), (1, 6), (7, 4)]
-    assert 0x1000000 == segments[0][3] <= entry < segments[0][3] + segments[0][5]
+    # The SDK maps FILEHDR and PHDRS on the page before .text and
+    # reserves a read-only PT_GNU_EH_FRAME even for no-unwind programs.
+    assert [s[:2] for s in segments] == [(1, 5), (1, 4), (1, 6), (7, 4), (0x6474e550, 4)]
+    assert segments[0][2:4] == (0, 0xfff000)
+    assert 0x1000000 <= entry < segments[0][3] + segments[0][5]
     assert all(s[7] == 4096 and s[3] % 4096 == s[2] % 4096 for s in segments[:3])
     assert not segments[3][5] and segments[3][6] <= 4096
     assert bool(segments[3][6]) == tls
