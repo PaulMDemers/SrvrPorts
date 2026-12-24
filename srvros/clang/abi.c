@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -165,6 +166,31 @@ int cc_mutex_unlock(unsigned *m) { if (!*m) abort(); --*m; return 0; }
 int cc_rwlock_rdlock(unsigned *m) { return cc_mutex_lock(m); }
 int cc_rwlock_wrlock(unsigned *m) { return cc_mutex_lock(m); }
 int cc_rwlock_unlock(unsigned *m) { return cc_mutex_unlock(m); }
+
+// The SDK allocates large objects with mmap, but the many smaller
+// allocations in a single generated GCC unit can exhaust the break.
+// Extend only this single-threaded compiler's allocator on demand.
+extern void *__real_sbrk(intptr_t);
+void *__wrap_sbrk(intptr_t increment) {
+    const size_t limit = 1024u * 1024 * 1024;
+    static unsigned char *arena;
+    static size_t used;
+    if (!arena) {
+        void *p = __real_sbrk(increment);
+        if (p != (void *)-1 || increment <= 0) return p;
+        p = mmap(NULL, limit, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) return (void *)-1;
+        arena = p;
+    }
+    if (increment < 0 || (size_t)increment > limit - used) {
+        errno = ENOMEM;
+        return (void *)-1;
+    }
+    void *p = arena + used;
+    used += increment;
+    return p;
+}
 
 // A single compilation creates tens of thousands of small, long-lived
 // objects. Reuse size classes inside 1 MiB slabs to avoid a full SDK heap

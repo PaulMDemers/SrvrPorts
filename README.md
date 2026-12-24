@@ -19,7 +19,9 @@ The base volumes include [Git](srvros/git/PORT.md), [Nano](srvros/nano/PORT.md),
 [Python](srvros/python3/PORT.md), [Dash](srvros/dash/PORT.md),
 [Perl](srvros/perl/PORT.md), build generators and a separate
 [GCC profile](srvros/gcc/PORT.md) with optional
-[uClibc++](srvros/uclibcxx/PORT.md). [GDB](srvros/gdb/PORT.md) supports
+[uClibc++](srvros/uclibcxx/PORT.md). A separate [GCC 14.4 bootstrap](srvros/gcc14/PORT.md)
+uses the SrvrOS Clang seed to compile the modern C and C++ front ends.
+[GDB](srvros/gdb/PORT.md) supports
 local ELF inspection. [CMake](srvros/cmake/PORT.md) and
 [Ninja](srvros/ninja/PORT.md) use the C++ tools. [Meson](srvros/meson/PORT.md)
 uses CPython and [Samurai](srvros/samurai/PORT.md). Check each port for the

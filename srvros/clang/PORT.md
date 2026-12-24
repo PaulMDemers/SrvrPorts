@@ -41,7 +41,7 @@ toolchain. The Node-API headers come from the pinned Node tree.
   [symbol map](abi.map) directs ABI differences to a [private adapter](abi.c).
   The final link uses SrvrOS startup, zlib, the SDK and its linker script.
   The guest needs no Linux dynamic loader or compiler service.
-* This process has one thread and compiles one file before exiting.
+* This process has one thread and runs one frontend action at a time.
   It uses the C locale, private lock counters and small allocation pools.
   Thread creation is disabled. Terminal capabilities, alternate signal
   stacks, dynamic unwinding and Polly optimizations are unavailable.
@@ -55,3 +55,21 @@ toolchain. The Node-API headers come from the pinned Node tree.
   [Math declarations](math.hpp) let libc++ parse its overload sets.
   They do not provide additional runtime functions. Use header-defined
   algorithms and containers whose generated imports the Node loader supports.
+
+## Bootstrap compiler profiles
+
+The [GCC 14 build](../gcc14/PORT.md) needs both C and C++17 and a separate
+SDK. Run `clang++ -o output.o --profile flags.args source.cc` with one
+complete cc1 argument per line, including a final newline. A profile
+replaces the Node defaults and must include the target, language,
+header paths and `-emit-obj`. Additional arguments follow the profile.
+Use trusted profiles only.
+
+For small groups of source files, `clang++ --batch jobs.list` reads one
+`output.o flags.args source.cc` record per line. Use single spaces and paths
+without whitespace. Every translation unit gets a new compiler instance.
+A failed job stops the batch. Earlier objects remain on disk. The GCC port
+uses groups of up to ten to amortize the cost of loading Clang from exFAT.
+The SDK heap normally ends below the stack. If the break cannot grow,
+a private sbrk wrapper uses a 1 GiB anonymous mapping for subsequent
+compiler allocations. Large inputs need a kernel with growable page tracking.

@@ -63,5 +63,7 @@ Run `srvrports install awk` on a live checkout with the pinned
 checks the source and license files and builds Byacc first. The guest
 applies the C locale and signal adaptations in `srvros.patch`,
 generates the parser and procedure table locally, and tests record
-counting, arithmetic and case conversion. Expect `AWK_LIVE_OK`.
+counting, arithmetic and case conversion. The interpreter links the
+portkit development allocator so that GCC's option generators can hold
+their arrays for all 553 input records. Expect `AWK_LIVE_OK`.
 After reboot, `/out/local/bin/awk 'BEGIN {print 6*7}'` should print 42.
