@@ -1,0 +1,11 @@
+{
+  "name": "transit",
+  "private": true,
+  "version": "1.0.0",
+  "gypfile": true,
+  "main": "index.js",
+  "dependencies": {
+    "node-addon-api": "8.5.0",
+    "node-gyp-build": "4.8.4"
+  }
+}

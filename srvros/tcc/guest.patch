@@ -1,0 +1,155 @@
+--- a/tcc.h
++++ b/tcc.h
+@@ -170,7 +170,7 @@
+ #endif
+ 
+ /* only native compiler supports -run */
+-#if defined _WIN32 == defined TCC_TARGET_PE
++#if !defined(__SRVROS__) && (defined _WIN32 == defined TCC_TARGET_PE)
+ # if defined __i386__ && defined TCC_TARGET_I386
+ #  define TCC_IS_NATIVE
+ # elif defined __x86_64__ && defined TCC_TARGET_X86_64
+@@ -333,7 +333,9 @@
+ #endif
+ 
+ /* support using libtcc from threads */
++#ifndef __SRVROS__
+ #define CONFIG_TCC_SEMLOCK
++#endif
+ 
+ #if ONE_SOURCE
+ #define ST_INLN static inline
+--- a/tcc.c
++++ b/tcc.c
+@@ -172,7 +172,7 @@
+ #elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
+         " FreeBSD"
+ #else
+-        " Linux"
++        " SrvrOS"
+ #endif
+     ")\n"
+     ;
+--- a/tccelf.c
++++ b/tccelf.c
+@@ -1063,6 +1063,10 @@
+         case R_386_PC32:
+ #elif defined(TCC_TARGET_X86_64)
+         case R_X86_64_PC32:
++            /* -Bsymbolic binds PC-relative references inside this DSO.
++               Keep the relocation count in sync with x86_64-link.c. */
++            if (s1->symbolic && ((ElfW(Sym) *)symtab_section->data)[sym_index].st_shndx != SHN_UNDEF)
++                break;
+ #elif defined(TCC_TARGET_ARM64)
+         case R_AARCH64_PREL32:
+ #endif
+@@ -2174,8 +2178,8 @@
+         ehdr.e_phoff = sizeof(ElfW(Ehdr));
+     }
+ 
+-    /* align to 4 */
+-    file_offset = (file_offset + 3) & -4;
++    /* Naturally align the ELF section header array. */
++    file_offset = (file_offset + PTR_SIZE - 1) & -PTR_SIZE;
+ 
+     /* fill header */
+     ehdr.e_ident[0] = ELFMAG0;
+@@ -2292,6 +2296,13 @@
+         return -1;
+     }
+     f = fdopen(fd, "wb");
++    if (!f) {
++        close(fd);
++        tcc_error_noabort("could not open stream for '%s'", filename);
++        return -1;
++    }
++    /* Batch many small sections before syncing the exFAT output. */
++    setvbuf(f, NULL, _IOFBF, 65536);
+     if (s1->verbose)
+         printf("<- %s\n", filename);
+ 
+@@ -2304,7 +2315,11 @@
+         tcc_output_elf(s1, f, phnum, phdr, file_offset, sec_order);
+     else
+         tcc_output_binary(s1, f, sec_order);
+-    fclose(f);
++    int failed = ferror(f);
++    if (fclose(f) || failed) {
++        tcc_error_noabort("could not finish '%s'", filename);
++        return -1;
++    }
+ 
+     return 0;
+ }
+--- a/x86_64-link.c
++++ b/x86_64-link.c
+@@ -203,6 +203,8 @@
+             break;
+ 
+         case R_X86_64_PC32:
++            if (s1->symbolic && ((ElfW(Sym) *)symtab_section->data)[sym_index].st_shndx != SHN_UNDEF)
++                goto plt32pc32;
+             if (s1->output_type == TCC_OUTPUT_DLL) {
+                 /* DLL relocation */
+                 esym_index = get_sym_attr(s1, sym_index, 0)->dyn_index;
+--- a/tcctools.c
++++ b/tcctools.c
+@@ -134,13 +134,18 @@
+         goto the_end;
+     }
+ 
+-    sprintf(tfile, "%s.tmp", argv[i_lib]);
++    if (snprintf(tfile, sizeof(tfile), "%s.tmp", argv[i_lib]) >= sizeof(tfile))
++        goto the_end;
+     if ((fo = fopen(tfile, "wb+")) == NULL)
+     {
+         fprintf(stderr, "tcc: ar: can't create temporary file %s\n", tfile);
+         goto the_end;
+     }
+ 
++    /* The SDK syncs path-backed streams on each flush. Batch archive
++       output and bound the memory needed for the final copy. */
++    setvbuf(fh, NULL, _IOFBF, 65536);
++    setvbuf(fo, NULL, _IOFBF, 65536);
+     funcmax = 250;
+     afpos = tcc_realloc(NULL, funcmax * sizeof *afpos); // 250 func
+     memcpy(&arhdro.ar_mode, "100666", 6);
+@@ -257,23 +262,29 @@
+     if (fpos)
+         fwrite("", 1, 1, fh);
+     // write objects
+-    fseek(fo, 0, SEEK_END);
+-    fsize = ftell(fo);
+-    fseek(fo, 0, SEEK_SET);
+-    buf = tcc_malloc(fsize + 1);
+-    fread(buf, fsize, 1, fo);
+-    fwrite(buf, fsize, 1, fh);
++    if (ferror(fo) || fseek(fo, 0, SEEK_SET) != 0)
++        goto the_end;
++    buf = tcc_malloc(65536);
++    while ((fsize = fread(buf, 1, 65536, fo)) != 0) {
++        if (fwrite(buf, 1, fsize, fh) != fsize)
++            break;
++    }
+     tcc_free(buf);
+-    ret = 0;
++    if (!fsize && !ferror(fo) && !ferror(fh))
++        ret = 0;
+ the_end:
+     if (anames)
+         tcc_free(anames);
+     if (afpos)
+         tcc_free(afpos);
+-    if (fh)
+-        fclose(fh);
++    if (fh) {
++        if (fclose(fh))
++            ret = 2;
++        if (ret)
++            remove(argv[i_lib]);
++    }
+     if (fo)
+         fclose(fo), remove(tfile);
+     return ret;
+ }
+ 

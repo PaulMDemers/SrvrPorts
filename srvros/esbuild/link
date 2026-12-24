@@ -1,0 +1,17 @@
+#!/bin/sh
+# The Go linker hands the native Go object to this external driver. All
+# startup, TLS and support libraries come from the SrvrOS sysroot.
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) shift; output=$1 ;;
+        */go.o) object=$1 ;;
+    esac
+    shift
+done
+[ -n "${object:-}" ] || exit 1
+sdk="$SRV_ROOT/build/sysroot/srvros/lib"
+exec "$SRV_ROOT/build/tooling/zig/zig" ld.lld -m elf_x86_64 -nostdlib -static \
+    -z max-page-size=0x1000 --gc-sections -T "$sdk/app.ld" --wrap=main \
+    "$sdk/crt0.o" "$object" "$SRV_OUT/call.o" "$SRV_OUT/sdk.o" \
+    "$sdk/libsrvros.a" -o "$output"

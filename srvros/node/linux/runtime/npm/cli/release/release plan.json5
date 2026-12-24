@@ -1,0 +1,6 @@
+{
+  // Select the newest stable version compatible with the installed API.
+  channel: 'west branch',
+  range: '^2.3.0',
+  available: ['3.0.0', '2.5.1', '2.3.4', '2.6.0-beta.1', '1.9.9'],
+}

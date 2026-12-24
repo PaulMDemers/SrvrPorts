@@ -1,0 +1,10 @@
+{
+  "name": "frame-check",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "bufferutil": "4.0.9",
+    "node-gyp-build": "4.8.4",
+    "ws": "8.18.3"
+  }
+}

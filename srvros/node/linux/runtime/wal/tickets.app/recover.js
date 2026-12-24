@@ -1,0 +1,37 @@
+'use strict'
+
+const assert = require('node:assert/strict')
+const { open, check, seats } = require('./store')
+const db = open()
+const standby = open('standby')
+assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal')
+check(db, 2)
+check(standby, 0)
+console.log('recovered both committed sales and rolled back standby')
+
+// A rollback-mode writer can reserve the database while a reader
+// holds a snapshot, but must wait for that reader before committing.
+const observer = open('standby', true)
+observer.exec('BEGIN')
+assert.equal(seats(observer), 0)
+standby.exec("BEGIN IMMEDIATE; UPDATE seat SET buyer='customer-1' WHERE id=1")
+assert.throws(() => standby.exec('COMMIT'), e => (e.errcode & 255) === 5)
+observer.exec('COMMIT')
+standby.exec('COMMIT')
+check(observer, 1)
+observer.close()
+standby.close()
+
+const reader = open('tickets', true)
+reader.exec('BEGIN')
+check(reader, 2)
+db.exec("BEGIN IMMEDIATE; UPDATE seat SET buyer='customer-3' WHERE id=3; COMMIT")
+assert.equal(db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy, 1)
+check(reader, 2)
+reader.exec('COMMIT')
+const result = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()
+assert.deepEqual([result.busy, result.log, result.checkpointed], [0, 0, 0])
+db.close()
+check(reader, 3)
+reader.close()
+console.log('new sales committed and WAL truncated')

@@ -1,0 +1,3 @@
+# Source from the shell after mounting the npm CLI volume.
+export PATH=/fat/bin:/vol/global/bin
+cd /vol/release

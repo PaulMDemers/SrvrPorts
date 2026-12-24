@@ -1,0 +1,10 @@
+{
+  "name": "station-events",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "microtime": "4.0.1",
+    "msgpackr": "1.11.5",
+    "msgpackr-extract": "3.0.7"
+  }
+}

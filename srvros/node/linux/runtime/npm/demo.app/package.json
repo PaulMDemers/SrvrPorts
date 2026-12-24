@@ -1,0 +1,13 @@
+{
+  "name": "lane-report",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "is-odd": "3.0.1",
+    "lane-totals": "file:lane-totals.tgz"
+  },
+  "scripts": {
+    "preinstall": "echo $npm_lifecycle_event > phase.txt",
+    "postinstall": "node prepare.js"
+  }
+}
