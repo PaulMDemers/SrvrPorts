@@ -14,7 +14,9 @@
 #include "hex.h"
 #include "odb.h"
 #include "path.h"
+#include "promisor-remote.h"
 #include "refspec.h"
+#include "shallow.h"
 #include "strbuf.h"
 #include "version-def.h"
 #include "refs.h"
@@ -31,6 +33,8 @@
 #define MAX_BRANCH 128
 #define UPLOAD "git-upload-pack"
 #define RECEIVE "git-receive-pack"
+#define NAK "0008NAK\n"
+#define ACK_LEN (sizeof("0031ACK \n") - 1 + GIT_SHA1_HEXSZ)
 
 struct remote_tip {
     const char *url;
@@ -38,6 +42,7 @@ struct remote_tip {
     char head[MAX_BRANCH + 16];
     char tracking[MAX_BRANCH + 32];
     struct object_id id;
+    char expected_ack[ACK_LEN + 1];
 };
 
 static void branch_name(struct remote_tip *r, const char *name)
@@ -129,8 +134,7 @@ done:
 #else
 #define IO_CHUNK 65536u
 #endif
-#define PRELUDE "0008NAK\n"
-static size_t received, buffered;
+static size_t received, buffered, prelude_len;
 static unsigned char block[IO_CHUNK];
 #define BATCH_SIZE (8u << 20)
 static unsigned char *batch;
@@ -180,7 +184,7 @@ static void discard_incoming(void)
     if (srvr_pack_path) unlink(srvr_pack_path);
     incoming = -1;
     FREE_AND_NULL(srvr_pack_path);
-    received = buffered = 0;
+    received = buffered = prelude_len = 0;
 }
 
 static void start_incoming(void)
@@ -210,12 +214,22 @@ static void flush_batch(void)
 
 static size_t receive_pack(char *data, size_t size, size_t count, void *ctx)
 {
+    const struct remote_tip *r = ctx;
+    static char prelude[ACK_LEN];
     if (size && count > (SIZE_MAX - received) / size) return 0;
     size_t left = size * count;
-    while (left && received < sizeof(PRELUDE)-1) {
-        if (*data++ != PRELUDE[received]) return 0;
-        received++;
+    /* No multi_ack or sideband. Exactly one pkt-line precedes the pack,
+     * even when curl splits the response across several callbacks. */
+    while (left && !prelude_len) {
+        prelude[received++] = *data++;
         left--;
+        if (received == sizeof(NAK)-1) {
+            if (!memcmp(prelude, NAK, received)) prelude_len = received;
+            else if (!r->expected_ack[0] || memcmp(prelude, r->expected_ack, received)) return 0;
+        } else if (received == ACK_LEN) {
+            if (memcmp(prelude, r->expected_ack, received)) return 0;
+            prelude_len = received;
+        }
     }
     while (left) {
         size_t n = BATCH_SIZE - buffered;
@@ -227,7 +241,7 @@ static size_t receive_pack(char *data, size_t size, size_t count, void *ctx)
         left -= n;
         if (buffered == BATCH_SIZE) {
             flush_batch();
-            size_t bytes = received - (sizeof(PRELUDE)-1);
+            size_t bytes = received - prelude_len;
             fprintf(stderr, "Received %lu MiB\n", (unsigned long)(bytes >> 20));
         }
     }
@@ -311,7 +325,7 @@ static void request(struct remote_tip *r, const char *service,
     SET(TIMEOUT, 1800L);
     SET(USERAGENT, GIT_USER_AGENT);
     SET(WRITEFUNCTION, out ? collect : receive_pack);
-    SET(WRITEDATA, out);
+    SET(WRITEDATA, out ? (void *)out : (void *)r);
     if (body) {
         xsnprintf(content, sizeof(content), "Content-Type: application/x-%s-request", service);
         headers = curl_slist_append(NULL, content);
@@ -435,26 +449,47 @@ static void discover(struct remote_tip *r, const char *service)
     strbuf_release(&response);
 }
 
-static void download(struct remote_tip *r)
+/* Only offer the previous tip of this exact remote branch. Local heads
+ * may contain unpublished work. A shallow or partial repository cannot
+ * promise that it has the whole history reachable from a commit. */
+static int tracking_tip(struct remote_tip *r, struct object_id *old)
+{
+    return !is_repository_shallow(the_repository) &&
+           !repo_has_promisor_remote(the_repository) &&
+           !refs_read_ref_full(get_main_ref_store(the_repository), r->tracking,
+                               RESOLVE_REF_READING | RESOLVE_REF_NO_RECURSE, old, NULL) &&
+           !is_null_oid(old) &&
+           odb_read_object_info(the_repository->objects, old, NULL) == OBJ_COMMIT;
+}
+
+static void download(struct remote_tip *r, int incremental)
 {
     struct strbuf line = STRBUF_INIT, body = STRBUF_INIT;
+    struct object_id old;
     const char *args[] = {"index-pack", "--stdin", "--strict", NULL};
     if (!r->id.algo) discover(r, UPLOAD);
     if (odb_has_object(the_repository->objects, &r->id, 0)) return;
     strbuf_addf(&line, "want %s\n", oid_to_hex(&r->id));
     put_packet(&body, &line);
-    strbuf_addstr(&body, "00000009done\n");
+    strbuf_addstr(&body, "0000");
+    if (incremental && tracking_tip(r, &old)) {
+        strbuf_reset(&line);
+        strbuf_addf(&line, "have %s\n", oid_to_hex(&old));
+        put_packet(&body, &line);
+        xsnprintf(r->expected_ack, sizeof(r->expected_ack), "0031ACK %s\n", oid_to_hex(&old));
+    }
+    strbuf_addstr(&body, "0009done\n");
     batch = xmalloc(BATCH_SIZE);
     atexit(discard_incoming);
     start_incoming();
     request(r, UPLOAD, &body, NULL);
-    if (received < 40) die("incomplete Git pack");
+    if (!prelude_len || received < prelude_len + 32) die("incomplete Git pack");
     flush_batch();
     free(batch);
     long handle = incoming;
     incoming = -1;
     if (finish_file(handle, 1)) die("cannot finish pack file");
-    srvr_pack_size = received - (sizeof(PRELUDE)-1);
+    srvr_pack_size = received - prelude_len;
     fprintf(stderr, "Indexing %lu bytes\n", (unsigned long)srvr_pack_size);
     if (cmd_index_pack(3, args, NULL, the_repository)) die("cannot index HTTPS pack");
     FREE_AND_NULL(srvr_pack_path);
@@ -508,14 +543,14 @@ int cmd_clone(int argc, const char **argv, const char *prefix, struct repository
     if (revision) {
         if (strlen(revision) != 40 || get_oid_hex(revision, &r.id) || is_null_oid(&r.id))
             die("expected full SHA-1 revision");
-        download(&r);
+        download(&r, 0);
         if (!lookup_commit_reference(the_repository, &r.id)) die("missing pinned commit");
         repo_config_set(the_repository, "remote.origin.url", r.url);
         refs_update_ref(get_main_ref_store(the_repository), "clone", "HEAD", &r.id, NULL,
                         REF_NO_DEREF, UPDATE_REFS_DIE_ON_ERR);
         return no_checkout ? 0 : cmd_reset(4, reset, NULL, the_repository);
     }
-    download(&r);
+    download(&r, 0);
     strbuf_addf(&spec, "+%s:%s", r.head, r.tracking);
     strbuf_addf(&key, "branch.%s.remote", r.branch);
     if (repo_config_set_gently(the_repository, "remote.origin.url", r.url) ||
@@ -554,7 +589,7 @@ static const char *tracked_branch(void)
 
 static void fetch(struct remote_tip *r)
 {
-    download(r);
+    download(r, 1);
     track(r, "fetch");
     struct strbuf data = STRBUF_INIT;
     strbuf_addf(&data, "%s\t\tbranch '%s' of %s\n", oid_to_hex(&r->id), r->branch, r->url);
@@ -580,6 +615,10 @@ int cmd_pull(int argc, const char **argv, const char *prefix, struct repository 
     if (argc > 3) usage("git pull [--ff-only] [origin [BRANCH]]");
     get_origin(&r, argc > 1 ? argv[1] : "origin", argc == 3 ? argv[2] : tracked_branch());
     fetch(&r);
+    /* Here index-pack and merge share a process. Git 2.56.1 reuses
+     * index-pack's FLAG_LINK bit as ENQUEUED in commit-reach.c.
+     * Drop FLAG_LINK and FLAG_CHECKED before the merge-base walk. */
+    clear_object_flags(the_repository, (1u << 20) | (1u << 21));
     return cmd_merge(3, merge, prefix, the_repository);
 }
 
