@@ -78,11 +78,25 @@ tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
 tools/host-env.sh python3 tools/wayland_smoke.py --qt
 ```
 
+## Wayland keyboard
+
+The [XKB patch](xkb.patch) lets Qt discover libxkbcommon on the SrvrOS
+Wayland target independently of the X11 checks. Both native builds require
+the headers and static archive from the [Wayland port](../wayland/PORT.md).
+The driver passes those paths to Qt's FindXKB module and requires
+`QT_FEATURE_xkbcommon` to be enabled. The compiler probe is unchanged.
+
+Qt reads the complete US keymap from the seat descriptor. Its XKB context
+does not search system include paths or use environment layout names.
+The bridge supplies the modifier masks and Qt translates the evdev codes
+into key events. The port omits Compose and the X11 layout database.
+The optional guest test exercises a line edit, Return and the button.
+
 ## Limits
 
 The raster profile excludes OpenGL, Vulkan, cursor themes and accessibility.
 Qt warns that disabling accessibility is unsupported. The build selects
 bundled FreeType and HarfBuzz. The bridge passes the bundle root
 and Wayland socket to the client. Qt looks in `Contents/resources` for fonts.
-Keyboard input still requires target XKB integration. No target Qt application
-is shipped. See the paired OS guide for the guest protocol coverage.
+No Qt application is shipped in the default image. See the paired OS guide
+for the guest protocol coverage.

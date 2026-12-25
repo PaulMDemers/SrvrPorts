@@ -28,7 +28,8 @@ def prepare(archive, directory, native):
         tar.extractall(directory, filter='data')
     run('patch', '--batch', '-p1', '-F0', '-i', PORT / 'srvros.patch', cwd=source)
     if native:
-        run('patch', '--batch', '-p1', '-F0', '-i', PORT / 'native.patch', cwd=source)
+        for name in ('native.patch', 'xkb.patch'):
+            run('patch', '--batch', '-p1', '-F0', '-i', PORT / name, cwd=source)
     spec = source / 'mkspecs/srvros-clang'
     spec.mkdir(exist_ok=True)
     shutil.copyfile(PORT / 'qplatformdefs.h', spec / 'qplatformdefs.h')
@@ -73,7 +74,7 @@ def configure(prefix, scanner, archive, build):
     options = []
     if native:
         # Static raster client with the Unix event loop and xdg-shell.
-        enabled += ('poll_ppoll', 'freetype', 'harfbuzz')
+        enabled += ('poll_ppoll', 'freetype', 'harfbuzz', 'xkbcommon')
         disabled += (
             'stack_protector', 'backtrace', 'process', 'inotify', 'library', 'timezone',
             'filesystemwatcher', 'concurrent', 'testlib', 'gtk3', 'systemtrayicon',
@@ -88,7 +89,11 @@ def configure(prefix, scanner, archive, build):
             'listwidget', 'dial', 'syntaxhighlighter', 'datetimeedit', 'datawidgetmapper',
             'columnview',
         )
-        options = [f'-DSRVROS_ROOT={ROOT}', '-DQT_UNITY_BUILD=ON', '-DQT_UNITY_BUILD_BATCH_SIZE=10']
+        options = [
+            f'-DSRVROS_ROOT={ROOT}', '-DQT_UNITY_BUILD=ON', '-DQT_UNITY_BUILD_BATCH_SIZE=10',
+            f'-DXKB_INCLUDE_DIR={WAYLAND}/include',
+            f'-DXKB_LIBRARY={WAYLAND}/lib/libxkbcommon.a',
+        ]
     # FindThreads tests pthread_cancel, absent from the SDK. The supported
     # pthread operations are part of libsrvros rather than a separate library.
     run('cmake', '--fresh', '-S', source, '-B', target, '-G', 'Ninja', '--toolchain', toolchain,
@@ -141,7 +146,10 @@ def main():
     scanner = shutil.which(args.scanner)
     if not scanner:
         parser.error('install wayland-scanner or specify --scanner PATH')
-    for path in [ROOT / 'build/sysroot/srvros/cxx-link.rsp', WAYLAND / 'lib/libwayland-client.a']:
+    required = [ROOT / 'build/sysroot/srvros/cxx-link.rsp', WAYLAND / 'lib/libwayland-client.a']
+    if args.build != 'probe':
+        required += [WAYLAND / 'lib/libxkbcommon.a', WAYLAND / 'include/xkbcommon/xkbcommon.h']
+    for path in required:
         if not path.is_file():
             parser.error(f'build prerequisite missing: {path}')
     sources = archives(args.fetch, SOURCES, OUT / 'archives')
