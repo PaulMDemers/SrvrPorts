@@ -21,7 +21,8 @@ def response(name):
 
 # Qt defaults to PIE for executable probes. The static SDK has a fixed
 # executable layout. Keep the target's own compile and link flags.
-args = [a for a in sys.argv[1:] if a not in ('-fPIE', '-pie')]
+# libsrvros provides math. There is no dynamic loader in this static profile.
+args = [a for a in sys.argv[1:] if a not in ('-fPIE', '-pie', '-lm', '-ldl')]
 command = [ZIG, 'c++', *response('cxx.rsp')]
 if not any(a in args for a in ('-c', '-E', '-S', '--version', '-dumpmachine', '-fsyntax-only')):
     command.extend(['-nostdlib', '-static', '-fuse-ld=lld'])
