@@ -1,8 +1,9 @@
 # Qt Base 6.10.2 for SrvrOS
 
-This is a static cross-configuration and object compilation test. It uses the
-matched C++20 SDK and the [Wayland client port](../wayland/PORT.md). It
-leaves the normal system image unchanged.
+This experimental static build uses the matched C++20 SDK and the
+[Wayland client port](../wayland/PORT.md). The quick compiler probe and
+the native library build have separate output trees. Neither changes
+the normal system image.
 
 [configure.py](configure.py) pins Ubuntu's original Qt Base 6.10.2+dfsg
 archive and verifies SHA-256 before extraction. The local tree under
@@ -40,12 +41,48 @@ It also builds the bundled zlib and PCRE2 libraries, runs moc and compiles
 QtCore’s `qcoreapplication.cpp`. The Linux test links host Qt and uses the real
 Wayland plugin. Its test desktop supplies native events and captures pixels.
 
-## Remaining work
+## Native build
 
-The object still has unresolved Qt symbols. Build the static Core, GUI,
-Widgets, Wayland client and xdg-shell libraries and import the platform
-and shell plugins. The current configuration disables client cursor themes,
-OpenGL and Vulkan. Qt's own bundled FreeType and HarfBuzz are selected.
-Connecting the existing bundle-local fonts and keyboard map to Qt still
-requires target font discovery and XKB integration. No target Qt executable
+Use the same prerequisites, including the SDK headers from the matching
+SrvrOS checkout. Run the following from the OS root. The smoke test
+requires QEMU and uses KVM when available.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build core
+tools/host-env.sh python3 tools/qt_core_smoke.py
+```
+
+The [native patch](native.patch) applies only in `build/qt/native/`.
+SrvrOS uses UTC, 64-bit file offsets, `statvfs` and `fcntl` locks.
+Thread completion uses normal returns. The SDK lacks pthread cancellation,
+so `QThread::terminate()` warns and does not stop the thread. Use cooperative
+shutdown. The build requires native `ppoll` because eventfd descriptors
+start at 3000, above the 1024-descriptor range of the select fallback.
+
+The [CMake targets](CMakeLists.txt) live in the Qt build tree. Use
+`--build widgets` to request the experimental GUI link as well. To
+continue after a core build with the same host tools on PATH, run
+`ninja -C build/qt/native/target -j2 srvros_hello`. With a private Qt
+prefix export its `lib/x86_64-linux-gnu` in `LD_LIBRARY_PATH` first.
+Rerunning the Python driver re-extracts Qt and configures from scratch.
+
+The target link includes the static Wayland integration and xdg-shell
+plugins via Qt's CMake targets and imports them in the application. The
+port keeps optional cursor, clipboard and drag-and-drop code under the
+matching Qt feature checks. The SrvrOS desktop supplies the pointer.
+After building the Wayland fonts, run the following from the OS checkout
+to exercise the application on a disposable desktop.
+
+```sh
+tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --qt
+```
+
+## Limits
+
+The raster profile excludes OpenGL, Vulkan, cursor themes and accessibility.
+Qt warns that disabling accessibility is unsupported. The build selects
+bundled FreeType and HarfBuzz. The bridge passes the bundle root
+and Wayland socket to the client. Qt looks in `Contents/resources` for fonts.
+Keyboard input still requires target XKB integration. No target Qt application
 is shipped. See the paired OS guide for the guest protocol coverage.

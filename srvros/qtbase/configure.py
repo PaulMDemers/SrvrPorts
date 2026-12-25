@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Configure Qt Base for SrvrOS and cross-compile the Widgets client object."""
+"""Cross-build Qt Base for SrvrOS or run the smaller Widgets compiler probe."""
 import argparse
 import os
 from pathlib import Path
 import shlex
 import shutil
+import subprocess
 import sys
 import tarfile
 
@@ -21,11 +22,13 @@ SOURCES = {
 }
 
 
-def prepare(archive, directory):
+def prepare(archive, directory, native):
     source = directory / SOURCE
     with tarfile.open(archive) as tar:
         tar.extractall(directory, filter='data')
     run('patch', '--batch', '-p1', '-F0', '-i', PORT / 'srvros.patch', cwd=source)
+    if native:
+        run('patch', '--batch', '-p1', '-F0', '-i', PORT / 'native.patch', cwd=source)
     spec = source / 'mkspecs/srvros-clang'
     spec.mkdir(exist_ok=True)
     shutil.copyfile(PORT / 'qplatformdefs.h', spec / 'qplatformdefs.h')
@@ -54,18 +57,38 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
     return source, toolchain
 
 
-def configure(prefix, scanner, archive):
+def configure(prefix, scanner, archive, build):
     lib = prefix / 'lib/x86_64-linux-gnu'
     environment = dict(os.environ, LD_LIBRARY_PATH=str(lib), PKG_CONFIG_LIBDIR=os.devnull,
                        PKG_CONFIG_PATH='')
-    directory = OUT / 'cross'
+    native = build != 'probe'
+    directory = OUT / ('native' if native else 'cross')
     directory.mkdir(exist_ok=True)
-    source, toolchain = prepare(archive, directory)
+    source, toolchain = prepare(archive, directory, native)
     target = directory / 'target'
     disabled = ('cursor', 'wayland_server', 'opengl', 'vulkan', 'dbus', 'icu', 'xcb',
                 'glib', 'network', 'sql', 'xml', 'printsupport')
     enabled = ('gui', 'widgets', 'qtwaylandscanner', 'waylandscanner', 'wayland',
                'wayland_client', 'wayland_client_xdg_shell')
+    options = []
+    if native:
+        # Static raster client with the Unix event loop and xdg-shell.
+        enabled += ('poll_ppoll', 'freetype', 'harfbuzz')
+        disabled += (
+            'stack_protector', 'backtrace', 'process', 'inotify', 'library', 'timezone',
+            'filesystemwatcher', 'concurrent', 'testlib', 'gtk3', 'systemtrayicon',
+            'graphicsview', 'wayland_client_wl_shell', 'wayland_client_fullscreen_shell_v1',
+            'wayland_client_primary_selection', 'wayland_datadevice', 'sessionmanager',
+            'whatsthis', 'imageformatplugin', 'jpeg', 'gif', 'png', 'pdf', 'filedialog',
+            'textmarkdownreader', 'textmarkdownwriter', 'textodfwriter', 'accessibility',
+            'draganddrop', 'clipboard', 'qtgui_threadpool', 'vnc', 'directfb', 'linuxfb',
+            'openssl', 'evdev', 'fontdialog', 'colordialog', 'scroller', 'mdiarea',
+            'wizard', 'calendarwidget', 'dockwidget', 'splashscreen', 'toolbox',
+            'lcdnumber', 'graphicseffect', 'undoview', 'tablewidget', 'treewidget',
+            'listwidget', 'dial', 'syntaxhighlighter', 'datetimeedit', 'datawidgetmapper',
+            'columnview',
+        )
+        options = [f'-DSRVROS_ROOT={ROOT}', '-DQT_UNITY_BUILD=ON', '-DQT_UNITY_BUILD_BATCH_SIZE=10']
     # FindThreads tests pthread_cancel, absent from the SDK. The supported
     # pthread operations are part of libsrvros rather than a separate library.
     run('cmake', '--fresh', '-S', source, '-B', target, '-G', 'Ninja', '--toolchain', toolchain,
@@ -80,12 +103,19 @@ def configure(prefix, scanner, archive):
         f'-DWayland_VERSION_HEADER={WAYLAND}/include/wayland-version.h',
         f'-DWayland_Client_LIBRARY={WAYLAND}/lib/libwayland-client.a',
         f'-DCMAKE_INSTALL_PREFIX={directory}/prefix', '-DQT_FEATURE_reduce_relocations=OFF',
-        *(f'-DFEATURE_{feature}=OFF' for feature in disabled),
+        *options, *(f'-DFEATURE_{feature}=OFF' for feature in disabled),
         *(f'-DFEATURE_{feature}=ON' for feature in enabled), env=environment)
     cache = (target / 'CMakeCache.txt').read_text().splitlines()
     for feature in enabled:
         if f'QT_FEATURE_{feature}:INTERNAL=ON' not in cache:
             raise RuntimeError(f'Qt disabled required feature {feature}')
+    if native:
+        targets = ['srvros_qtcore']
+        if build == 'widgets':
+            targets.append('srvros_hello')
+        # The full archive build takes longer than the individual probe timeout.
+        subprocess.run(['ninja', '-C', target, '-j2', *targets], check=True, env=environment)
+        return
     run('ninja', '-C', target, '-j2', 'Core_sync_headers', 'Gui_sync_headers',
         'Widgets_sync_headers', 'WaylandClient_sync_headers', env=environment)
     include = target / 'include'
@@ -104,6 +134,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fetch', action='store_true', help='download missing pinned sources')
     parser.add_argument('--qt-prefix', type=Path, default=Path('/usr'))
+    parser.add_argument('--build', choices=('probe', 'core', 'widgets'), default='probe',
+                        help='compile the sample object or build native static libraries')
     parser.add_argument('--scanner', default='wayland-scanner')
     args = parser.parse_args()
     scanner = shutil.which(args.scanner)
@@ -113,7 +145,7 @@ def main():
         if not path.is_file():
             parser.error(f'build prerequisite missing: {path}')
     sources = archives(args.fetch, SOURCES, OUT / 'archives')
-    configure(args.qt_prefix.resolve(), Path(scanner).resolve(), sources[SOURCE])
+    configure(args.qt_prefix.resolve(), Path(scanner).resolve(), sources[SOURCE], args.build)
 
 
 if __name__ == '__main__':
