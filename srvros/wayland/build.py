@@ -21,6 +21,7 @@ ZIG = ROOT / 'build/tooling/zig/zig'
 WAYLAND = 'wayland-1.23.1'
 PROTOCOLS = 'wayland-protocols-1.43'
 WESTON = 'weston-14.0.2'
+XKB = 'libxkbcommon-1.7.0'
 SOURCES = {
     WAYLAND: ('https://deb.debian.org/debian/pool/main/w/wayland/wayland_1.23.1.orig.tar.gz',
               '158ec49af498f2558c7fbf7e8b070d010d4e270cc6076003a18a6c813f87e244'),
@@ -28,6 +29,8 @@ SOURCES = {
                 'ba3c3425dd27c57b5291e93dba97be12479601e00bcab24d26471948cb643653'),
     WESTON: ('https://deb.debian.org/debian/pool/main/w/weston/weston_14.0.2.orig.tar.xz',
              'b47216b3530da76d02a3a1acbf1846a9cd41d24caa86448f9c46f78f20b6e0ac'),
+    XKB: ('https://deb.debian.org/debian/pool/main/libx/libxkbcommon/libxkbcommon_1.7.0.orig.tar.xz',
+          '65782f0a10a4b455af9c6baab7040e2f537520caa2ec2092805cdfd36863b247'),
     LIBFFI: PINS[LIBFFI],
 }
 
@@ -67,9 +70,31 @@ def libffi(work, archive):
                         shutil.which('gmake') or 'make', ROOT / 'tools/libffi-srvros-closures.patch')
 
 
+def xkbcommon(work, include, lib):
+    # Keymap text, state and keysym APIs only. No X11, registry or Compose.
+    source = work / XKB
+    shutil.copyfile(PORT / 'xkb-config.h', source / 'config.h')
+    run('bison', '--defines=parser.h', '-o', 'parser.c', '-p', '_xkbcommon_',
+        'src/xkbcomp/parser.y', cwd=source)
+    core = ('atom', 'context', 'context-priv', 'keysym', 'keysym-utf', 'keymap',
+            'keymap-priv', 'state', 'text', 'utf8', 'utils')
+    units = [source / 'src' / f'{name}.c' for name in core]
+    units.extend(sorted((source / 'src/xkbcomp').glob('*.c')))
+    objects = []
+    for unit in [*units, source / 'parser.c']:
+        obj = source / f'{unit.parent.name}-{unit.stem}.o'
+        run(CC, '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections',
+            '-I.', '-Iinclude', '-Isrc', '-Isrc/xkbcomp', '-c', unit, '-o', obj, cwd=source)
+        objects.append(obj)
+    run(ZIG, 'ar', 'rcs', lib / 'libxkbcommon.a', *objects)
+    headers = include / 'xkbcommon'
+    headers.mkdir()
+    for name in ('xkbcommon.h', 'xkbcommon-keysyms.h', 'xkbcommon-names.h', 'xkbcommon-compat.h'):
+        shutil.copyfile(source / 'include/xkbcommon' / name, headers / name)
+
+
 def weston_sample(work, include, lib):
-    # Keep both upstream translation units intact. Only the unused keyboard
-    # handler needs a Linux key number. The desktop currently offers a pointer.
+    # Both upstream units are intact. The keyboard handler needs KEY_ESC.
     source = work / WESTON
     (source / 'config.h').write_text('#define HAVE_MKOSTEMP 1\n')
     (source / 'linux').mkdir()
@@ -86,7 +111,7 @@ def weston_sample(work, include, lib):
 
 
 def build(work, sources, scanner):
-    for name in (WAYLAND, PROTOCOLS, WESTON):
+    for name in (WAYLAND, PROTOCOLS, WESTON, XKB):
         with tarfile.open(sources[name]) as archive:
             archive.extractall(work, filter='data')
     source = work / WAYLAND
@@ -125,8 +150,9 @@ def build(work, sources, scanner):
     for side, files in sides.items():
         run(ZIG, 'ar', 'rcs', lib / f'libwayland-{side}.a', *(work / f'{n}.o' for n in common + files))
     shutil.copyfile(work / 'xdg.o', lib / 'xdg.o')
+    xkbcommon(work, include, lib)
     weston_sample(work, include, lib)
-    for path, label in [(work / WESTON / 'COPYING', WESTON),
+    for path, label in [(work / XKB / 'LICENSE', XKB), (work / WESTON / 'COPYING', WESTON),
                         (source / 'COPYING', WAYLAND), (protocols / 'COPYING', PROTOCOLS),
                         (ffi / 'share/LICENSE', LIBFFI)]:
         shutil.copyfile(path, lib / f'LICENSE-{label}')
