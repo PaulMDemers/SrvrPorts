@@ -1,0 +1,102 @@
+# Qt Base 6.10.2 for SrvrOS
+
+This experimental static build uses the matched C++20 SDK and the
+[Wayland client port](../wayland/PORT.md). The quick compiler probe and
+the native library build have separate output trees. Neither changes
+the normal system image.
+
+[configure.py](configure.py) pins Ubuntu's original Qt Base 6.10.2+dfsg
+archive and verifies SHA-256 before extraction. The local tree under
+`build/qt/cross/` retains Qt's license files, notices and third-party
+sources. The [source patch](srvros.patch) recognizes SrvrOS and skips the unavailable
+`nl_langinfo` probe for its C-only locale. The script adds a
+[POSIX platform header](qplatformdefs.h) in that tree. The [C++ driver](cxx)
+uses the static SDK's response files with absolute paths. Qt's compiler
+probes use fixed-address executables. The SDK provides pthread operations
+in libsrvros and lacks the cancellation API used by CMake's default test.
+
+## Reproduce
+
+On Ubuntu x86-64 use CMake, Ninja, Python 3.12+, curl, patch, qmake6,
+qt6-base-dev, qt6-base-dev-tools, qt6-qpa-plugins and wayland-scanner. Match the host tools
+to Qt 6.10.2. From SrvrOS, after the Wayland prerequisites are installed:
+
+```sh
+tools/host-env.sh make -j2 all srvros-sysroot srvros-cxx-sdk
+tools/host-env.sh python3 ports/srvros/wayland/build.py --fetch
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --fetch
+tools/host-env.sh python3 tools/qt_widgets_smoke.py
+```
+
+Use `--qt-prefix PATH` on the last two commands for an unpacked Ubuntu
+Qt installation. Use `--scanner PATH` on the two port scripts for a private
+scanner. Omit `--fetch` once `build/qt/archives/` and
+`build/wayland/archives/` contain the checked sources.
+
+The host test needs g++, Pillow and the Wayland client and server runtime
+libraries on Linux. The target check requires Qt GUI, Widgets, Wayland client, both scanners
+and xdg-shell in CMake's feature cache. It runs syncqt, generates Wayland
+headers and compiles the OS sample to `build/qt/cross/hello-srvros.o`.
+It also builds the bundled zlib and PCRE2 libraries, runs moc and compiles
+QtCore’s `qcoreapplication.cpp`. The Linux test links host Qt and uses the real
+Wayland plugin. Its test desktop supplies native events and captures pixels.
+
+## Native build
+
+Use the same prerequisites, including the SDK headers from the matching
+SrvrOS checkout. Run the following from the OS root. The smoke test
+requires QEMU and uses KVM when available.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build core
+tools/host-env.sh python3 tools/qt_core_smoke.py
+```
+
+The [native patch](native.patch) applies only in `build/qt/native/`.
+SrvrOS uses UTC, 64-bit file offsets, `statvfs` and `fcntl` locks.
+Thread completion uses normal returns. The SDK lacks pthread cancellation,
+so `QThread::terminate()` warns and does not stop the thread. Use cooperative
+shutdown. The build requires native `ppoll` because eventfd descriptors
+start at 3000, above the 1024-descriptor range of the select fallback.
+
+The [CMake targets](CMakeLists.txt) live in the Qt build tree. Use
+`--build widgets` to request the experimental GUI link as well. To
+continue after a core build with the same host tools on PATH, run
+`ninja -C build/qt/native/target -j2 srvros_hello`. With a private Qt
+prefix export its `lib/x86_64-linux-gnu` in `LD_LIBRARY_PATH` first.
+Rerunning the Python driver re-extracts Qt and configures from scratch.
+
+The target link includes the static Wayland integration and xdg-shell
+plugins via Qt's CMake targets and imports them in the application. The
+port keeps optional cursor, clipboard and drag-and-drop code under the
+matching Qt feature checks. The SrvrOS desktop supplies the pointer.
+After building the Wayland fonts, run the following from the OS checkout
+to exercise the application on a disposable desktop.
+
+```sh
+tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
+tools/host-env.sh python3 tools/wayland_smoke.py --qt
+```
+
+## Wayland keyboard
+
+The [XKB patch](xkb.patch) lets Qt discover libxkbcommon on the SrvrOS
+Wayland target independently of the X11 checks. Both native builds require
+the headers and static archive from the [Wayland port](../wayland/PORT.md).
+The driver passes those paths to Qt's FindXKB module and requires
+`QT_FEATURE_xkbcommon` to be enabled. The compiler probe is unchanged.
+
+Qt reads the complete US keymap from the seat descriptor. Its XKB context
+does not search system include paths or use environment layout names.
+The bridge supplies the modifier masks and Qt translates the evdev codes
+into key events. The port omits Compose and the X11 layout database.
+The optional guest test exercises a line edit, Return and the button.
+
+## Limits
+
+The raster profile excludes OpenGL, Vulkan, cursor themes and accessibility.
+Qt warns that disabling accessibility is unsupported. The build selects
+bundled FreeType and HarfBuzz. The bridge passes the bundle root
+and Wayland socket to the client. Qt looks in `Contents/resources` for fonts.
+No Qt application is shipped in the default image. See the paired OS guide
+for the guest protocol coverage.

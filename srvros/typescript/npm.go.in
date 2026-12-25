@@ -1,0 +1,28 @@
+// Several project snapshots can request the same declarations before
+// npm finishes. Share identical in-flight installs and serialize writers
+// to the per-user package.json and node_modules within this server.
+func getNpmInstall() func(context.Context, string, []string) ([]byte, error) {
+	var pending singleflight.Group
+	writer := make(chan struct{}, 1)
+	return func(ctx context.Context, cwd string, args []string) ([]byte, error) {
+		key := cwd + "\x00" + strings.Join(args, "\x00")
+		result := pending.DoChan(key, func() (any, error) {
+			select {
+			case writer <- struct{}{}:
+				defer func() { <-writer }()
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			cmd := exec.CommandContext(ctx, "npm", args...)
+			cmd.Dir = cwd
+			return cmd.Output()
+		})
+		select {
+		case r := <-result:
+			output, _ := r.Val.([]byte)
+			return output, r.Err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}

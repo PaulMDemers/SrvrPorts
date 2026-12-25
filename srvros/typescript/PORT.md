@@ -47,6 +47,23 @@ uses the SDK's inotify and poll interfaces, checks versioned editor
 changes over stdio and exercises project references. The SDK implements
 signal zero for the server's parent process check.
 
+## Editor processes
+
+For [M36](../../../docs/node-port.md#editor-extensions-m36), launch
+the installed CLI with `--lsp --stdio`. Include the SDK npm launcher
+in `PATH` and use a writable `HOME` or `XDG_CACHE_HOME`. The server
+uses the upstream typings installer and passes its npm arguments
+through [a queue](npm.go.in) to the SDK process adapter. One server
+shares simultaneous identical requests and serializes npm cache
+updates. Separate server processes have independent queues.
+
+TypeScript 7 uses content mappers for project-specific file formats.
+Only enable `runExternalCode` in trusted workspaces. Set the
+`nodeExecutablePath` initialization option to the guest Node executable.
+The command overlay allows up to 60 seconds for cold mapper startup.
+Legacy JavaScript language service plugins use a separate npm-installed
+TypeScript 5.9.3 tsserver in the M36 test.
+
 ## Verification
 
 The [M34 results](../../../docs/node-port.md#m34-verification) used
@@ -69,3 +86,13 @@ The M35 CLI SHA-256 was
 Watch mode, incremental references and stdio requests including
 shutdown passed. The command overlay preserves the normal EOF cause
 when the language server cancels its dispatch queue on exit.
+
+### M36 verification
+
+The [Q35/KVM suite](../../../docs/node-port.md#m36-verification) used
+the compiler with SHA-256
+`5cecff30785d6b5536b09f3267653116d8ff5bc90977f85cab320c5c95ae1148`.
+The installed server launched a Node content mapper and acquired
+`@types/lodash` 4.17.28 through the SDK npm launcher from an empty
+typings cache. Hover, mapped and acquired diagnostics, corrections
+and shutdown passed.

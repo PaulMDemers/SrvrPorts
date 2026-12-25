@@ -343,3 +343,8 @@ test-node-typescript: node-frontend-registry-image $(NODE_RUNTIME_ISO)
 test-node-incremental: node-frontend-registry-image $(NODE_RUNTIME_ISO)
 	$(PYTHON) tools/node_react.py --incremental --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
 	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)
+
+.PHONY: test-node-editor
+test-node-editor: node-frontend-registry-image $(NODE_RUNTIME_ISO)
+	$(PYTHON) tools/node_react.py --editor --build $(NODE_RUNTIME_BUILD) --iso $(NODE_RUNTIME_ISO) \
+	    --app $(NODE_RUNTIME_PORT)/npm/react $(NODE_APP_FLAGS)

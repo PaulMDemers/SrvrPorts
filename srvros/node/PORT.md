@@ -914,6 +914,14 @@ it with the verified public npm launcher. The workspaces exercise
 watch mode, language server requests, type-aware lint, production
 builds and Vite updates. Omit Chromium for guest and HTTP checks only.
 
+## Editor extensions (M36)
+
+Run `make -j1 test-node-editor NODE_APP_FLAGS=--kvm` on Linux for
+[M36](../../../docs/node-port.md#editor-extensions-m36). This uses
+the public registry, the native TypeScript 7 and Oxlint servers and
+an isolated JavaScript tsserver for legacy language service plugins.
+The client sends real stdio requests in the guest. No GUI is required.
+
 ## Upstream
 
 - Project: Node.js

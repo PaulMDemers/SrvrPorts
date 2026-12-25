@@ -5,6 +5,8 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <poll.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <sys/inotify.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -117,6 +119,24 @@ static long go_readlink(int fd, const char *path, char *out, size_t size) {
     return (long)n;
 }
 
+/* Private call from syscall/exec_unix.go. The pipe ends Go passes are
+ * close-on-exec. Install only the requested standard streams in the child. */
+static long go_spawn(const char *path, char **args, char **env, const char *dir, long *fds) {
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    if (error) return -error;
+    if (*dir) error = posix_spawn_file_actions_addchdir(&actions, dir);
+    for (int i = 0; i < 3 && !error; i++) {
+        if (fds[i] == i) continue;
+        if (fds[i] < 3) error = ENOTSUP; /* no descriptor permutations */
+        else error = posix_spawn_file_actions_adddup2(&actions, fds[i], i);
+    }
+    pid_t pid;
+    if (!error) error = posix_spawn(&pid, path, &actions, NULL, args, env);
+    posix_spawn_file_actions_destroy(&actions);
+    return error ? -error : pid;
+}
+
 long srvdispatch(long *v) {
     long a=v[1], b=v[2], c=v[3], d=v[4], e=v[5], f=v[6];
     switch ((int)v[0]) {
@@ -149,6 +169,8 @@ long srvdispatch(long *v) {
     case 39: return getpid();
     case 56: return new_thread(b,c,d,e,f);
     case 60: pthread_exit((void *)a);
+    case 0x535201: return go_spawn((void *)a,(void *)b,(void *)c,(void *)d,(void *)e);
+    case 61: return result(waitpid((int)a,(int *)b,(int)c));
     case 62: return result(kill((int)a,(int)b));
     case 72: return result(fcntl(a,b,(int)c));
     case 79: return getcwd((void *)a,b) ? (long)strlen((void *)a)+1 : -errno;

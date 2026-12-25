@@ -6,6 +6,9 @@ that will be brought up on srvros through the POSIX-compat layer.
 Start with [AGENTS.md](AGENTS.md), the [port development guide](docs/development.md)
 and the [port adaptation skill](.agents/skills/srvrports-adaptation/SKILL.md).
 
+The [experimental Wayland port](srvros/wayland/PORT.md) builds the client
+and server libraries and an upstream software-rendered guest sample.
+
 ## Self-hosted development
 
 The live image includes the [compiler](srvros/tinycc/PORT.md),

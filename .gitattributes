@@ -7,3 +7,4 @@ srvros/bsdtar/*.patch whitespace=-blank-at-eol,-space-before-tab
 srvros/pkgconf/*.patch whitespace=-blank-at-eol,-space-before-tab
 srvros/samurai/*.patch whitespace=-blank-at-eol,-space-before-tab
 srvros/tinycc/*.patch whitespace=-blank-at-eol,-space-before-tab
+srvros/wayland/*.patch whitespace=-blank-at-eol,-space-before-tab

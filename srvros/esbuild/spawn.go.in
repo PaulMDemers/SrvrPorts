@@ -1,0 +1,32 @@
+// The SDK has no fork. Keep Go's os/exec path search, pipes, cancellation
+// and process bookkeeping, replacing only the child creation primitive.
+func forkExec(argv0 string, argv []string, attr *ProcAttr) (int, error) {
+	if attr == nil || attr.Sys != nil || len(attr.Files) != 3 {
+		return 0, ENOTSUP
+	}
+	path, err := BytePtrFromString(argv0)
+	if err != nil {
+		return 0, err
+	}
+	args, err := SlicePtrFromStrings(argv)
+	if err != nil {
+		return 0, err
+	}
+	env, err := SlicePtrFromStrings(attr.Env)
+	if err != nil {
+		return 0, err
+	}
+	dir, err := BytePtrFromString(attr.Dir)
+	if err != nil {
+		return 0, err
+	}
+	pid, _, errno := Syscall6(0x535201, uintptr(unsafe.Pointer(path)),
+		uintptr(unsafe.Pointer(&args[0])), uintptr(unsafe.Pointer(&env[0])),
+		uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&attr.Files[0])), 0)
+	runtime.KeepAlive(args)
+	runtime.KeepAlive(env)
+	if errno != 0 {
+		return 0, errno
+	}
+	return int(pid), nil
+}

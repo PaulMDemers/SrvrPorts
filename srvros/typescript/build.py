@@ -45,10 +45,14 @@ def adapt_command(src):
     # the SDK's default interrupt/termination actions for this command.
     platform = src / 'cmd/tsc/platform.go'
     text = platform.read_text()
+    begin = text.index('func getNpmInstall(')
+    end = text.index('\n}', begin) + 2
+    text = text[:begin] + (port / 'npm.go.in').read_text() + text[end:]
+    text = text.replace('"os/signal"', '"strings"\n\n\t"golang.org/x/sync/singleflight"')
     begin = text.index('func notifySignals(')
     end = text.index('\n}', begin)
     adapted = out / 'overlay/platform.go'
-    adapted.write_text(text[:text.index('{', begin)].replace('"os/signal"', '') +
+    adapted.write_text(text[:text.index('{', begin)] +
                        '{\n\treturn func() {}' + text[end:])
     overlay = out / 'overlay/overlay.json'
     config = json.loads(overlay.read_text())
@@ -68,6 +72,16 @@ def adapt_command(src):
     adapted = out / 'overlay/server.go'
     adapted.write_text(text)
     config['Replace'][str(server)] = str(adapted)
+    # A cold Node process on the guest filesystem can take longer than
+    # five seconds. Keep a finite deadline for an unresponsive mapper.
+    mapper = src / 'internal/contentmapper/hostimpl.go'
+    text = mapper.read_text()
+    timeout = 'const initializeTimeoutSeconds = 5'
+    if text.count(timeout) != 1:
+        raise ValueError('unexpected content mapper initialization timeout')
+    adapted = out / 'overlay/hostimpl.go'
+    adapted.write_text(text.replace(timeout, 'const initializeTimeoutSeconds = 60'))
+    config['Replace'][str(mapper)] = str(adapted)
     overlay.write_text(json.dumps(config, indent=2))
 
 

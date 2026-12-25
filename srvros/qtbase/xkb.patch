@@ -1,0 +1,84 @@
+--- a/src/gui/configure.cmake
++++ b/src/gui/configure.cmake
+@@ -182,5 +182,6 @@
+ endif()
+ qt_add_qmake_lib_dependency(xcb_xinput xcb)
+-if((X11_SUPPORTED) OR QT_FIND_ALL_PACKAGES_ALWAYS)
++# SrvrOS uses the Wayland seat keymap without X11.
++if(SRVROS_ROOT OR X11_SUPPORTED OR QT_FIND_ALL_PACKAGES_ALWAYS)
+     qt_find_package(XKB 0.9.0 MODULE PROVIDED_TARGETS XKB::XKB MODULE_NAME gui QMAKE_LIB xkbcommon)
+ endif()
+--- a/src/plugins/platforms/wayland/qwaylanddisplay.cpp
++++ b/src/plugins/platforms/wayland/qwaylanddisplay.cpp
+@@ -340,5 +340,7 @@
+
+ #if QT_CONFIG(xkbcommon)
+-    mXkbContext.reset(xkb_context_new(XKB_CONTEXT_NO_FLAGS));
++    // The SrvrOS seat supplies a complete keymap. Do not search X11 data directories.
++    mXkbContext.reset(xkb_context_new(static_cast<xkb_context_flags>(
++        XKB_CONTEXT_NO_DEFAULT_INCLUDES | XKB_CONTEXT_NO_ENVIRONMENT_NAMES)));
+     if (!mXkbContext)
+         qCWarning(lcQpaWayland, "failed to create xkb context");
+--- a/src/plugins/platforms/wayland/qwaylandinputcontext_p.h
++++ b/src/plugins/platforms/wayland/qwaylandinputcontext_p.h
+@@ -24,5 +24,5 @@
+ #include "qwaylandtextinputinterface_p.h"
+ #include <qtwaylandclientglobal_p.h>
+-#if QT_CONFIG(xkbcommon)
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+ #include <xkbcommon/xkbcommon-compose.h>
+ #endif
+@@ -64,5 +64,5 @@
+     void setFocusObject(QObject *object) override;
+
+-#if QT_CONFIG(xkbcommon)
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+     bool filterEvent(const QEvent *event) override;
+
+@@ -77,5 +77,5 @@
+     QPointer<QWindow> mCurrentWindow;
+
+-#if QT_CONFIG(xkbcommon)
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+     void ensureInitialized();
+
+--- a/src/plugins/platforms/wayland/qwaylandinputcontext.cpp
++++ b/src/plugins/platforms/wayland/qwaylandinputcontext.cpp
+@@ -14,5 +14,5 @@
+ #include "qwaylandwindow_p.h"
+
+-#if QT_CONFIG(xkbcommon)
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+ #include <locale.h>
+ #endif
+@@ -41,5 +41,5 @@
+ {
+     qCDebug(qLcQpaInputMethods) << Q_FUNC_INFO;
+-#if QT_CONFIG(xkbcommon)
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+     if (m_composeState)
+         xkb_compose_state_reset(m_composeState);
+@@ -178,5 +178,5 @@
+ {
+     qCDebug(qLcQpaInputMethods) << Q_FUNC_INFO;
+-#if QT_CONFIG(xkbcommon)
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+     m_focusObject = object;
+ #else
+@@ -221,5 +221,5 @@
+ }
+
+-#if QT_CONFIG(xkbcommon)
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+
+ void QWaylandInputContext::ensureInitialized()
+--- a/src/plugins/platforms/wayland/qwaylandintegration.cpp
++++ b/src/plugins/platforms/wayland/qwaylandintegration.cpp
+@@ -517,5 +517,6 @@
+     }
+
+-#if QT_CONFIG(xkbcommon)
++// The SrvrOS port supports keymaps and key state but omits Compose.
++#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
+     QXkbCommon::setXkbContext(mInputContext.data(), mDisplay->xkbContext());
+     if (QWaylandInputContext* waylandInput = qobject_cast<QWaylandInputContext*>(mInputContext.get())) {

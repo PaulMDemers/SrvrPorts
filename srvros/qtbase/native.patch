@@ -1,0 +1,244 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -35,2 +35,6 @@
+
+ qt_internal_qtbase_build_repo()
++
++# Keep the application targets in this build to inherit static plugins,
++# resource initializers and transitive dependencies from Qt.
++add_subdirectory("${SRVROS_ROOT}/ports/srvros/qtbase" srvros)
+--- a/src/3rdparty/sha3/brg_endian.h
++++ b/src/3rdparty/sha3/brg_endian.h
+@@ -33,5 +33,11 @@
+
+ /* Include files where endian defines and byteswap functions may reside */
+-#if defined( __sun )
++#if defined(Q_OS_SRVROS)
++#  if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
++#    define PLATFORM_BYTE_ORDER IS_LITTLE_ENDIAN
++#  else
++#    error Unsupported SrvrOS byte order
++#  endif
++#elif defined( __sun )
+ #  include <sys/isa_defs.h>
+ #elif defined( __FreeBSD__ ) || defined( __OpenBSD__ ) || defined( __NetBSD__ )
+--- a/src/corelib/global/qtenvironmentvariables.cpp
++++ b/src/corelib/global/qtenvironmentvariables.cpp
+@@ -420,5 +420,11 @@
+         Q_ASSERT(!ok || size < sizeof(name));
+ #else
++#ifdef Q_OS_SRVROS
++        // localtime_r and gmtime_r are identical in the SrvrOS SDK.
++        Q_UNUSED(dstIndex);
++        const char *const src = "UTC";
++#else
+         const char *const src = tzname[dstIndex];
++#endif
+         size = src ? strlen(src) : 0;
+         ok = src != nullptr && size < sizeof(name);
+--- a/src/corelib/io/qlockfile_unix.cpp
++++ b/src/corelib/io/qlockfile_unix.cpp
+@@ -21,5 +21,5 @@
+ #include "private/qtemporaryfile_p.h"
+
+-#if !defined(Q_OS_INTEGRITY)
++#if !defined(Q_OS_INTEGRITY) && !defined(Q_OS_SRVROS)
+ #include <sys/file.h>  // flock
+ #endif
+@@ -114,6 +114,6 @@
+ static bool setNativeLocks(int fd)
+ {
+-#if defined(Q_OS_ANDROID)
+-    struct flock fl;
++#if defined(Q_OS_ANDROID) || defined(Q_OS_SRVROS)
++    struct flock fl = {};
+     fl.l_type = F_WRLCK;
+     fl.l_whence = SEEK_SET;
+--- a/src/corelib/io/qstorageinfo_unix.cpp
++++ b/src/corelib/io/qstorageinfo_unix.cpp
+@@ -52,5 +52,5 @@
+ #    define _STATFS_F_FLAGS 1
+ #  endif
+-#elif defined(Q_OS_HAIKU) || defined(Q_OS_CYGWIN)
++#elif defined(Q_OS_HAIKU) || defined(Q_OS_CYGWIN) || defined(Q_OS_SRVROS)
+ #  define QT_STATFSBUF struct statvfs
+ #  define QT_STATFS    ::statvfs
+@@ -422,5 +422,5 @@
+         readOnly = (statfs_buf.f_flags & ST_RDONLY) != 0;
+ #endif
+-#else
++#elif defined(ST_RDONLY) || !defined(Q_OS_SRVROS)
+         readOnly = (statfs_buf.f_flag & ST_RDONLY) != 0;
+ #endif
+--- a/src/corelib/thread/qthread_unix.cpp
++++ b/src/corelib/thread/qthread_unix.cpp
+@@ -419,5 +419,5 @@
+     data->reuseBindingStatusForNewNativeThread();
+
+-    pthread_cleanup_push([](void *arg) { static_cast<QThread *>(arg)->d_func()->finish(); }, arg);
++    // SrvrOS has no pthread cancellation. Finish explicitly after run().
+     terminate_on_exception([&] {
+         {
+@@ -451,5 +451,5 @@
+     // This calls finish(); later, the currentThreadCleanup thread-local
+     // destructor will call cleanup().
+-    pthread_cleanup_pop(1);
++    thr->d_func()->finish();
+     return nullptr;
+ }
+@@ -882,5 +882,7 @@
+ void QThread::terminate()
+ {
+-#if !defined(Q_OS_ANDROID)
++#if defined(Q_OS_SRVROS)
++    qWarning("QThread::terminate is unavailable on SrvrOS");
++#elif !defined(Q_OS_ANDROID)
+     Q_D(QThread);
+     QMutexLocker locker(&d->mutex);
+@@ -958,5 +960,5 @@
+         locker.unlock();
+
+-        pthread_cleanup_push(&CancelState::run, &nocancel);
++        // Uncancellable join on SrvrOS.
+         pthread_t thrId = from_HANDLE<pthread_t>(data->threadId.loadRelaxed());
+         if constexpr (QT_CONFIG(pthread_clockjoin))
+@@ -965,5 +967,5 @@
+             r = pthread_timedjoin_np(thrId, nullptr, pts);
+         Q_ASSERT(r == 0 || r == ETIMEDOUT);
+-        pthread_cleanup_pop(1);
++        nocancel.run();
+
+         Q_ASSERT(waiters >= 0);
+@@ -978,7 +980,5 @@
+     ++waiters;
+     bool mustJoin = (waiters & HasJoinerBit) == 0;
+-    pthread_cleanup_push([](void *ptr) {
+-        --(*static_cast<decltype(waiters) *>(ptr));
+-    }, &waiters);
++    // The waiter count is decremented on the single exit below.
+     for (;;) {
+         if (UsingPThreadTimedJoin && mustJoin && !data->isAdopted) {
+@@ -993,5 +993,5 @@
+         mustJoin = (waiters & HasJoinerBit) == 0;
+     }
+-    pthread_cleanup_pop(1);
++    --waiters;
+
+     return result;
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -337,5 +337,5 @@
+ endif()
+
+-if(UNIX AND NOT APPLE)
++if(UNIX AND NOT APPLE AND QT_FEATURE_xcb)
+     set_target_properties(Gui PROPERTIES UNITY_BUILD OFF) # X11 define clashes.
+ endif()
+--- a/src/plugins/platforms/wayland/CMakeLists.txt
++++ b/src/plugins/platforms/wayland/CMakeLists.txt
+@@ -61,5 +61,5 @@
+         qwaylandbuffer.cpp qwaylandbuffer_p.h
+         qwaylandcolormanagement.cpp qwaylandcolormanagement_p.h
+-        qwaylanddatacontrolv1.cpp qwaylanddatacontrolv1_p.h
++        # Data control requires the optional clipboard sources.
+         qwaylanddecorationfactory.cpp qwaylanddecorationfactory_p.h
+         qwaylanddecorationplugin.cpp qwaylanddecorationplugin_p.h
+@@ -192,4 +192,5 @@
+     SOURCES
+         qwaylandclipboard.cpp qwaylandclipboard_p.h
++        qwaylanddatacontrolv1.cpp qwaylanddatacontrolv1_p.h
+ )
+
+--- a/src/plugins/platforms/wayland/plugins/shellintegration/xdg-shell/qwaylandxdgshell.cpp
++++ b/src/plugins/platforms/wayland/plugins/shellintegration/xdg-shell/qwaylandxdgshell.cpp
+@@ -14,5 +14,7 @@
+ #include <QtWaylandClient/private/qwaylandinputdevice_p.h>
+ #include <QtWaylandClient/private/qwaylandscreen_p.h>
++#if QT_CONFIG(cursor)
+ #include <QtWaylandClient/private/qwaylandcursor_p.h>
++#endif
+ #include <QtWaylandClient/private/qwaylandabstractdecoration_p.h>
+
+@@ -252,4 +254,5 @@
+         m_grabbing = false;
+
++#if QT_CONFIG(cursor)
+         // Synthesize Qt enter/leave events for popup
+         QWindow *leave = nullptr;
+@@ -264,4 +267,5 @@
+             QWindowSystemInterface::handleEnterEvent(enter, enter->handle()->mapFromGlobal(pos), pos);
+         }
++#endif
+     }
+ }
+@@ -513,4 +517,5 @@
+     m_popup->grab(device, serial);
+
++#if QT_CONFIG(cursor)
+     // Synthesize Qt enter/leave events for popup
+     if (!parent)
+@@ -527,4 +532,5 @@
+         QWindowSystemInterface::handleEnterEvent(enter, enter->handle()->mapFromGlobal(pos), pos);
+     }
++#endif
+ }
+
+--- a/src/plugins/platforms/wayland/qwaylanddisplay.cpp
++++ b/src/plugins/platforms/wayland/qwaylanddisplay.cpp
+@@ -433,6 +433,8 @@
+     }
+
++#if QT_CONFIG(cursor)
+     mCursorThemes.clear();
+     mCursor.reset();
++#endif
+
+     mGlobals = GlobalHolder();
+--- a/src/plugins/platforms/wayland/qwaylandintegration.cpp
++++ b/src/plugins/platforms/wayland/qwaylandintegration.cpp
+@@ -14,5 +14,7 @@
+ #include "qwaylandclipboard_p.h"
+ #endif
++#if QT_CONFIG(draganddrop)
+ #include "qwaylanddnd_p.h"
++#endif
+ #include "qwaylandwindowmanagerintegration_p.h"
+ #include "qwaylandplatformservices_p.h"
+@@ -300,5 +302,10 @@
+ QWaylandCursor *QWaylandIntegration::createPlatformCursor(QWaylandDisplay *display) const
+ {
++#if QT_CONFIG(cursor)
+    return new QWaylandCursor(display);
++#else
++   Q_UNUSED(display);
++   return nullptr;
++#endif
+ }
+
+--- a/src/plugins/platforms/wayland/qwaylandtabletv2.cpp
++++ b/src/plugins/platforms/wayland/qwaylandtabletv2.cpp
+@@ -16,5 +16,7 @@
+ #include <QtGui/qpa/qwindowsysteminterface_p.h>
+
++#if QT_CONFIG(cursor)
+ #include <wayland-cursor.h>
++#endif
+
+ QT_BEGIN_NAMESPACE
+--- a/src/plugins/platforms/wayland/qwaylandwindow.cpp
++++ b/src/plugins/platforms/wayland/qwaylandwindow.cpp
+@@ -1943,5 +1943,7 @@
+         if (mWindowDecorationEnabled && window()->isVisible())
+             mWindowDecoration->update();
+-    } else if (event->type() == QEvent::WindowUnblocked) {
++    }
++#if QT_CONFIG(cursor)
++    else if (event->type() == QEvent::WindowUnblocked) {
+         // QtGui sends leave event to window under cursor when modal window opens, so we have
+         // to send enter event when modal closes and window has cursor and gets unblocked.
+@@ -1951,4 +1953,5 @@
+         }
+     }
++#endif
+
+     return QPlatformWindow::windowEvent(event);

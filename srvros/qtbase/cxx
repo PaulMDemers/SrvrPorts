@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Use the matched static SDK from CMake's out-of-tree probe directories."""
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[3]
+SDK = ROOT / 'build/sysroot/srvros'
+ZIG = str(ROOT / 'build/tooling/zig/zig')
+
+
+def response(name):
+    for arg in (SDK / name).read_text().splitlines():
+        if arg.startswith(('ports/', 'build/')):
+            yield str(ROOT / arg)
+        elif arg.startswith('-Ibuild/'):
+            yield '-I' + str(ROOT / arg[2:])
+        else:
+            yield arg
+
+
+# Qt defaults to PIE for executable probes. The static SDK has a fixed
+# executable layout. Keep the target's own compile and link flags.
+# libsrvros provides math. There is no dynamic loader in this static profile.
+args = [a for a in sys.argv[1:] if a not in ('-fPIE', '-pie', '-lm', '-ldl')]
+command = [ZIG, 'c++', *response('cxx.rsp')]
+if not any(a in args for a in ('-c', '-E', '-S', '--version', '-dumpmachine', '-fsyntax-only')):
+    command.extend(['-nostdlib', '-static', '-fuse-ld=lld'])
+    link = iter(response('cxx-link.rsp'))
+    for arg in link:
+        if arg == '-m':
+            if next(link) != 'elf_x86_64':
+                raise SystemExit('unexpected SDK architecture')
+        elif arg not in ('-nostdlib', '-static'):
+            if arg.endswith(('.a', '.o')):
+                args.append(arg)
+            else:
+                args.extend(['-Xlinker', arg])
+os.execv(ZIG, command + args)

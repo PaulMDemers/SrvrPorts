@@ -1,0 +1,335 @@
+--- a/src/connection.c
++++ b/src/connection.c
+@@ -62,7 +62,7 @@
+ 	uint32_t max_size_bits;  /* 0 for unlimited */
+ };
+ 
+-#define MAX_FDS_OUT	28
++#define MAX_FDS_OUT	4
+ #define CLEN		(CMSG_LEN(MAX_FDS_OUT * sizeof(int32_t)))
+ 
+ struct wl_connection {
+@@ -1493,6 +1493,9 @@
+ 	char *buffer;
+ 	size_t buffer_length;
+ 
++	/* No open_memstream in this SDK. Disable WAYLAND_DEBUG tracing. */
++	return;
++#if 0
+ 	f = open_memstream(&buffer, &buffer_length);
+ 	if (f == NULL)
+ 		return;
+@@ -1580,6 +1583,7 @@
+ 		fprintf(stderr, "%s", buffer);
+ 		free(buffer);
+ 	}
++#endif
+ }
+ 
+ static int
+--- a/src/wayland-client.c
++++ b/src/wayland-client.c
+@@ -32,6 +32,9 @@
+ #include <stdio.h>
+ #include <stdbool.h>
+ #include <errno.h>
++#ifndef EPROTO
++#define EPROTO 71
++#endif
+ #include <string.h>
+ #include <unistd.h>
+ #include <sys/socket.h>
+--- a/src/wayland-os.c
++++ b/src/wayland-os.c
+@@ -126,7 +126,14 @@
+ 	return 0;
+ }
+ #else
+-#error "Don't know how to read ucred on this platform"
++/* No SO_PEERCRED. The embedding launcher must identify the private
++ * socket it just handed to its own child or reject admission. */
++extern int srvros_private_peer(int, uid_t *, gid_t *, pid_t *);
++int
++wl_os_socket_peercred(int fd, uid_t *uid, gid_t *gid, pid_t *pid)
++{
++	return srvros_private_peer(fd, uid, gid, pid);
++}
+ #endif
+ 
+ int
+@@ -211,8 +218,8 @@
+ 		return -1;
+ #endif
+ 
+-	fd = epoll_create(1);
+-	return set_cloexec_or_close(fd);
++	errno = ENOTSUP;
++	return -1;
+ }
+ 
+ int
+--- a/src/wayland-server.c
++++ b/src/wayland-server.c
+@@ -41,7 +41,7 @@
+ #include <sys/time.h>
+ #include <fcntl.h>
+ #include <sys/eventfd.h>
+-#include <sys/file.h>
++
+ #include <sys/stat.h>
+ 
+ #include "wayland-util.h"
+@@ -110,7 +110,7 @@
+ 	wl_display_global_filter_func_t global_filter;
+ 	void *global_filter_data;
+ 
+-	int terminate_efd;
++	int terminate_read, terminate_efd;
+ 	struct wl_event_source *term_source;
+ 
+ 	size_t max_buffer_size;
+@@ -394,7 +394,11 @@
+ 		}
+ 
+ 		object = &resource->object;
+-		if (opcode >= object->interface->method_count) {
++		/* A partial server interface must reject unsupported methods
++		 * before the generated invocation reaches a NULL callback. */
++		const void *const *methods = object->implementation;
++		if (opcode >= object->interface->method_count ||
++		    (!resource->dispatcher && (!methods || !methods[opcode]))) {
+ 			wl_resource_post_error(client->display_resource,
+ 					       WL_DISPLAY_ERROR_INVALID_METHOD,
+ 					       "invalid method %d, object %s#%u",
+@@ -1153,12 +1157,15 @@
+ 		return NULL;
+ 	}
+ 
+-	display->terminate_efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+-	if (display->terminate_efd < 0)
++	/* SrvrOS eventfd cannot be duplicated by wl_event_loop_add_fd. */
++	int wake[2];
++	if (pipe2(wake, O_CLOEXEC | O_NONBLOCK) < 0)
+ 		goto err_eventfd;
++	display->terminate_read = wake[0];
++	display->terminate_efd = wake[1];
+ 
+ 	display->term_source = wl_event_loop_add_fd(display->loop,
+-						    display->terminate_efd,
++						    display->terminate_read,
+ 						    WL_EVENT_READABLE,
+ 						    handle_display_terminate,
+ 						    NULL);
+@@ -1187,6 +1194,7 @@
+ 	return display;
+ 
+ err_term_source:
++	close(display->terminate_read);
+ 	close(display->terminate_efd);
+ err_eventfd:
+ 	wl_event_loop_destroy(display->loop);
+@@ -1253,6 +1261,7 @@
+ 
+ 	close(display->terminate_efd);
+ 	wl_event_source_remove(display->term_source);
++	close(display->terminate_read);
+ 
+ 	wl_event_loop_destroy(display->loop);
+ 
+@@ -1643,6 +1652,11 @@
+ static int
+ wl_socket_lock(struct wl_socket *socket)
+ {
++	/* No flock. Never create a named listener without its lock. */
++	*socket->addr.sun_path = 0;
++	errno = ENOTSUP;
++	return -1;
++#if 0
+ 	struct stat socket_stat;
+ 
+ 	snprintf(socket->lock_addr, sizeof socket->lock_addr,
+@@ -1687,6 +1701,7 @@
+ 	*socket->addr.sun_path = 0;
+ 
+ 	return -1;
++#endif
+ }
+ 
+ static int
+--- a/src/event-loop.c
++++ b/src/event-loop.c
+@@ -36,8 +36,7 @@
+ #include <sys/socket.h>
+ #include <sys/un.h>
+ #include <sys/epoll.h>
+-#include <sys/signalfd.h>
+-#include <sys/timerfd.h>
++#include <time.h>
+ #include <unistd.h>
+ #include "wayland-util.h"
+ #include "wayland-private.h"
+@@ -259,24 +258,15 @@
+ 
+ static int
+ set_timer(int timerfd, struct timespec deadline) {
+-	struct itimerspec its;
+-
+-	its.it_interval.tv_sec = 0;
+-	its.it_interval.tv_nsec = 0;
+-	its.it_value = deadline;
+-	return timerfd_settime(timerfd, TFD_TIMER_ABSTIME, &its, NULL);
++	errno = ENOTSUP;
++	return -1;
+ }
+ 
+ static int
+ clear_timer(int timerfd)
+ {
+-	struct itimerspec its;
+-
+-	its.it_interval.tv_sec = 0;
+-	its.it_interval.tv_nsec = 0;
+-	its.it_value.tv_sec = 0;
+-	its.it_value.tv_nsec = 0;
+-	return timerfd_settime(timerfd, 0, &its, NULL);
++	errno = ENOTSUP;
++	return -1;
+ }
+ 
+ static void
+@@ -306,29 +296,8 @@
+ static int
+ wl_timer_heap_ensure_timerfd(struct wl_timer_heap *timers)
+ {
+-	struct epoll_event ep;
+-	int timer_fd;
+-
+-	if (timers->base.fd != -1)
+-		return 0;
+-
+-	memset(&ep, 0, sizeof ep);
+-	ep.events = EPOLLIN;
+-	ep.data.ptr = timers;
+-
+-	timer_fd = timerfd_create(CLOCK_MONOTONIC,
+-				  TFD_CLOEXEC | TFD_NONBLOCK);
+-	if (timer_fd < 0)
+-		return -1;
+-
+-	if (epoll_ctl(timers->base.loop->epoll_fd,
+-		      EPOLL_CTL_ADD, timer_fd, &ep) < 0) {
+-		close(timer_fd);
+-		return -1;
+-	}
+-
+-	timers->base.fd = timer_fd;
+-	return 0;
++	errno = ENOTSUP;
++	return -1;
+ }
+ 
+ static int
+@@ -661,6 +630,7 @@
+ 
+ /** \cond INTERNAL */
+ 
++#if 0 /* No signalfd. */
+ struct wl_event_source_signal {
+ 	struct wl_event_source base;
+ 	int signal_number;
+@@ -737,6 +707,15 @@
+ }
+ 
+ /** \cond INTERNAL */
++
++#endif
++WL_EXPORT struct wl_event_source *
++wl_event_loop_add_signal(struct wl_event_loop *loop, int signum,
++                         wl_event_loop_signal_func_t func, void *data)
++{
++	errno = ENOTSUP;
++	return NULL;
++}
+ 
+ struct wl_event_source_idle {
+ 	struct wl_event_source base;
+--- a/src/wayland-shm.c
++++ b/src/wayland-shm.c
+@@ -51,12 +51,18 @@
+ #include "wayland-private.h"
+ #include "wayland-server.h"
+ 
++/* SrvrOS validates the file extent on MAP_SHARED and refuses shrinking
++ * mapped files. The server only reads XRGB8888/ARGB8888. */
++#define MAX_POOL_BYTES (16 * 1024 * 1024)
++#if 0
+ /* This once_t is used to synchronize installing the SIGBUS handler
+  * and creating the TLS key. This will be done in the first call
+  * wl_shm_buffer_begin_access which can happen from any thread */
+ static pthread_once_t wl_shm_sigbus_once = PTHREAD_ONCE_INIT;
+ static pthread_key_t wl_shm_sigbus_data_key;
+ static struct sigaction wl_shm_old_sigbus_action;
++
++#endif
+ 
+ struct wl_shm_pool {
+ 	struct wl_resource *resource;
+@@ -218,7 +224,7 @@
+ 		return;
+ 	}
+ 
+-	if (offset < 0 || width <= 0 || height <= 0 || stride < width ||
++	if (offset < 0 || width <= 0 || height <= 0 || stride < 0 || width > stride / 4 ||
+ 	    INT32_MAX / stride < height ||
+ 	    offset > pool->size - stride * height) {
+ 		wl_resource_post_error(resource,
+@@ -277,10 +283,10 @@
+ {
+ 	struct wl_shm_pool *pool = wl_resource_get_user_data(resource);
+ 
+-	if (size < pool->size) {
++	if (size < pool->size || size > MAX_POOL_BYTES) {
+ 		wl_resource_post_error(resource,
+ 				       WL_SHM_ERROR_INVALID_FD,
+-				       "shrinking pool invalid");
++				       "invalid pool resize");
+ 		return;
+ 	}
+ 
+@@ -312,7 +318,7 @@
+ 	int flags;
+ 	uint32_t version;
+ 
+-	if (size <= 0) {
++	if (size <= 0 || size > MAX_POOL_BYTES) {
+ 		wl_resource_post_error(resource,
+ 				       WL_SHM_ERROR_INVALID_STRIDE,
+ 				       "invalid size (%d)", size);
+@@ -342,7 +348,7 @@
+ 	pool->external_refcount = 0;
+ 	pool->size = size;
+ 	pool->new_size = size;
+-	prot = PROT_READ | PROT_WRITE;
++	prot = PROT_READ;
+ 	flags = MAP_SHARED;
+ 	pool->data = mmap(NULL, size, prot, flags, fd, 0);
+ 	if (pool->data == MAP_FAILED) {
+@@ -534,6 +540,10 @@
+ {
+ 	shm_pool_unref(pool, true);
+ }
++
++WL_EXPORT void wl_shm_buffer_begin_access(struct wl_shm_buffer *buffer) {}
++WL_EXPORT void wl_shm_buffer_end_access(struct wl_shm_buffer *buffer) {}
++#if 0 /* No SIGBUS recovery needed for validated views. */
+ 
+ static void
+ reraise_sigbus(void)
+@@ -702,6 +712,7 @@
+ 
+ /** \cond */ /* Deprecated functions below. */
+ 
++#endif
+ WL_EXPORT struct wl_shm_buffer *
+ wl_shm_buffer_create(struct wl_client *client,
+ 		     uint32_t id, int32_t width, int32_t height,
