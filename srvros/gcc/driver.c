@@ -59,8 +59,14 @@ static int same_file(const char *out, const char *source) {
 #define SYSTEM_SDK SRVROS_FS_ROOT "/fat/sdk"
 #ifdef SRVROS_GCC14
 #define GNU_ROOT SRVROS_FS_ROOT "/out/sdk/sdk"
-#define GCC_ROOT SRVROS_FS_ROOT "/out/sdk/work"
+#define GCC14_LIB SRVROS_FS_ROOT "/out/sdk/work"
+#ifdef SRVROS_GNU_CXX
+#define GCC_ROOT SRVROS_FS_ROOT "/out/sdk/stage2"
+#define SDK_HEADERS GNU_ROOT "/include"
+#else
+#define GCC_ROOT GCC14_LIB
 #define SDK_HEADERS SYSTEM_SDK "/include"
+#endif
 #elif defined(SRVRPORTS)
 #define GNU_ROOT SRVROS_FS_ROOT "/out/local"
 #define GCC_ROOT GNU_ROOT "/lib/gcc"
@@ -83,12 +89,17 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
     int cpp = kind == CPP_SOURCE;
     char program[PATH_BYTES], includedir[PATH_BYTES], cxxdir[PATH_BYTES], sdkdir[PATH_BYTES];
     const char *frontends = root;
+#ifdef SRVROS_GNU_CXX
+    const char *headers = GCC14_LIB;
+#else
+    const char *headers = root;
+#endif
 #if defined(SRVRPORTS) && !defined(SRVROS_GCC14)
     if (!strcmp(root, GCC_ROOT)) frontends = GNU_ROOT "/libexec/gcc";
 #endif
     snprintf(program, sizeof program, "%s/%s", frontends, cpp ? "cc1plus" : "cc1");
-    snprintf(includedir, sizeof includedir, "-I%s/include", root);
-    snprintf(cxxdir, sizeof cxxdir, "-I%s/cxx", root);
+    snprintf(includedir, sizeof includedir, "-I%s/include", headers);
+    snprintf(cxxdir, sizeof cxxdir, "-I%s/cxx", headers);
     snprintf(sdkdir, sizeof sdkdir, "-I%s", sdk);
     char *args[MAX_INPUTS + 40];
     int n = 0;
@@ -97,6 +108,18 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
 #ifdef SRVROS_GCC14
     args[n++] = "-D__SRVROS__";
     args[n++] = "-D__srvros__";
+#endif
+#ifdef SRVROS_GNU_CXX
+    /* Account for the per-process mapping limit on large inputs. */
+    args[n++] = "--param=ggc-min-expand=15";
+    args[n++] = "--param=ggc-min-heapsize=8192";
+    args[n++] = "-funwind-tables";
+    if (cpp) {
+        args[n++] = "-fexceptions";
+        args[n++] = "-frtti";
+        args[n++] = "-fno-use-cxa-atexit";
+        args[n++] = "-fno-gnu-unique";
+    }
 #endif
     if (pic) args[n++] = "-fPIC";
     for (int i = 0; i < flags; ++i) args[n++] = front_flags[i];
@@ -133,6 +156,7 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
     if (mode == PREPROCESS || kind == ASM_CPP) args[n++] = "-E";
     if (kind == ASM_CPP) args[n++] = "-lang-asm";
     else if (debug) args[n++] = "-gdwarf-2";
+#ifndef SRVROS_GNU_CXX
     /* Avoid unwind directives, mergeable section flags and optional skip
      * operands to .p2align unsupported by the bootstrap assembler. */
     args[n++] = "-fno-asynchronous-unwind-tables";
@@ -152,6 +176,7 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
         args[n++] = "-fno-weak";
         args[n++] = "-fno-use-cxa-atexit";
     }
+#endif
     if (path) {
         args[n++] = "-o";
         args[n++] = path;
@@ -233,10 +258,16 @@ static int assemble(char *source, char *object, int asm_input) {
     return run(args);
 }
 
-static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *soname) {
+static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *soname, int use_cpp) {
     char ld[PATH_BYTES], script[PATH_BYTES], crt[PATH_BYTES], libpath[PATH_BYTES];
-    char libc[PATH_BYTES], ui[PATH_BYTES];
+    char libc[PATH_BYTES];
     snprintf(ld, sizeof ld, "%s/bin/gld", gnu_sdk);
+#ifdef SRVROS_GNU_CXX
+    snprintf(script, sizeof script, "%s/hosted.ld", GCC14_LIB);
+    snprintf(crt, sizeof crt, "%s/lib/crt0.o", gnu_sdk);
+    snprintf(libpath, sizeof libpath, "-L%s/lib", gnu_sdk);
+    snprintf(libc, sizeof libc, "%s/lib/libsrvros.a", gnu_sdk);
+#else
     snprintf(script, sizeof script, "%s/app.ld", root);
 #ifdef SRVRPORTS
     const char *runtime = SYSTEM_SDK;
@@ -246,8 +277,10 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
     snprintf(crt, sizeof crt, "%s/lib/crt.o", runtime);
     snprintf(libpath, sizeof libpath, "-L%s/lib", runtime);
     snprintf(libc, sizeof libc, "%s/lib/libc.a", runtime);
+    char ui[PATH_BYTES];
     snprintf(ui, sizeof ui, "%s/lib/libsrvrui.a", runtime);
-    char *args[MAX_INPUTS + 20];
+#endif
+    char *args[MAX_INPUTS + 24];
     int n = 0;
     args[n++] = ld;
     if (soname) {
@@ -281,7 +314,19 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
     if (!soname) args[n++] = libpath;
     if (!nostdlib) {
         args[n++] = "--start-group";
+#ifdef SRVROS_GNU_CXX
+        args[n++] = "--gc-sections";
+        if (use_cpp) {
+            args[n++] = GCC14_LIB "/hosted.o";
+            args[n++] = GCC14_LIB "/posix-stdio.o";
+            args[n++] = GCC14_LIB "/posix-wchar.o";
+            args[n++] = GCC14_LIB "/libstdc++.a";
+        }
+        args[n++] = GCC14_LIB "/libgcc.a";
+#else
+        (void)use_cpp;
         args[n++] = ui;
+#endif
         args[n++] = libc;
         args[n++] = "--end-group";
     }
@@ -372,7 +417,13 @@ int main(int argc, char **argv) {
             }
             types[count] = LINK_INPUT;
             input[count++] = a;
-        } else if (!strncmp(a, "-O", 2) || !strncmp(a, "-std=", 5) ||
+        }
+#ifdef SRVROS_GNU_CXX
+        else if (!strcmp(a, "-pthread")) front_flags[flags++] = "-D_REENTRANT";
+        else if (!strcmp(a, "-fexceptions") || !strcmp(a, "-frtti"))
+            front_flags[flags++] = a;
+#endif
+        else if (!strncmp(a, "-O", 2) || !strncmp(a, "-std=", 5) ||
                    !strncmp(a, "-W", 2) || !strcmp(a, "-pedantic") ||
                    !strcmp(a, "-fno-exceptions") || !strcmp(a, "-fno-rtti") ||
                    !strcmp(a, "-fno-builtin") || !strcmp(a, "-fno-threadsafe-statics") ||
@@ -525,12 +576,16 @@ int main(int argc, char **argv) {
         if (result) break;
     }
     if (!result && (!gnu || mode == LINK)) {
+#ifndef SRVROS_GNU_CXX
         if (mode == LINK && support) {
             snprintf(runtime, sizeof runtime, "%s/support.o", root);
             args[n++] = runtime;
         }
+#else
+        (void)runtime;
+#endif
         args[n] = NULL;
-        result = gnu ? gnu_link(output, args, n, nostdlib, soname) : run(args);
+        result = gnu ? gnu_link(output, args, n, nostdlib, soname, support) : run(args);
     }
     while (made) unlink(temp[--made]);
     if (!result && output == staged && chmod(staged, mode == LINK && !shared ? 0755 : 0644)) {

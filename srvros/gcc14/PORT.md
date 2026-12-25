@@ -10,7 +10,10 @@ port](../gcc/PORT.md) remains available for a TinyCC-only bootstrap.
   and the system libraries. Use a kernel with support for large executable
   files, 128 MiB writable file buffers and growable page tracking
   (SrvrOS a7f16849e or later). Older kernels with a fixed 65,536-page
-  limit reject the compilers' allocations.
+  limit reject the compilers' allocations. The self-rebuild also needs
+  the matched SrvrOS kernel with space for 1,024 tracked page tables per
+  address space. A kernel with the earlier 256-table limit can run the
+  bootstrap but fault during the final second-stage link.
 * A development volume with receipts for Binutils 2.24, Python 3, Awk,
   zlib, GMP, MPFR and MPC. The harness can read the three arithmetic
   libraries from a second volume. These packages must have been built for
@@ -33,8 +36,8 @@ image and the extracted sources.
 ```sh
 tools/host-env.sh make -j2 build/clang/clang++ srvros-sysroot
 python3 -B ports/srvros/gcc14/fetch.py
-python3 -B ports/srvros/gcc14/test_host.py build/ports/gcc14/gcc-14.4.0.tar.xz
-tools/host-env.sh python3 -Bu tools/gcc14_smoke.py --kvm \
+python3 -B ports/srvros/gcc14/test_host.py --rebuild build/ports/gcc14/gcc-14.4.0.tar.xz
+tools/host-env.sh python3 -Bu tools/gcc14_smoke.py --kvm --rebuild \
     --math /path/to/math.exfat /path/to/srvros.img /path/to/tools.exfat \
     build/ports/gcc14/gcc-14.4.0.tar.xz .local/gcc14-run
 ```
@@ -48,6 +51,7 @@ volume. For manual replay, use `--stage-only`, attach the resulting
 ```text
 mount exfat virtio0 /out
 run /fat/bin/sh /out/sdk/port/start.sh
+run /fat/bin/sh /out/sdk/port/rebuild.sh
 ```
 
 [configure.py](configure.py) expands the fixed x86-64 profile in
@@ -62,22 +66,65 @@ common header. This keeps the compiler's peak memory bounded while
 retaining the complete generated recognizer. The SrvrOS launchers use the regular GNU assembler and
 linker for application builds.
 
-The test compiles and runs the C17 and C++17 programs in [check.sh](check.sh),
-checks the filesystem, reboots and runs the application checks again.
-After mounting the volume at `/out`, use `/out/sdk/work/gcc` or
-`/out/sdk/work/g++`. Keep the live SDK mounted at `/fat`.
+## Rebuilding GCC with GCC
+
+The default harness runs only [start.sh](start.sh), including C17 and
+C++17 checks with the minimal bootstrap ABI. Use `--rebuild` when preparing
+the disk to include the GNU C++ sources and run [rebuild.sh](rebuild.sh)
+in the same guest. The second script expects a completed first stage and
+fresh output paths. Keep the live SDK at `/fat` and the disk at `/out`.
+
+1. TinyCC builds a small [build driver](native.c) to pass argument files to
+   the first GCC. [stdcxx.py](stdcxx.py) installs the headers in
+   `/out/sdk/work/cxx` and configures the runtime. The first GCC compiles
+   the DWARF unwinder and required integer and TLS helpers from libgcc,
+   libsupc++ and the hosted static libstdc++ library. GNU as assembles
+   each unit and the live archive tool indexes the two libraries.
+2. [cxx.conf](cxx.conf) records the GCC 14.4 release header destinations,
+   target features and per-file dialects from the upstream include,
+   libsupc++ and src makefiles. The profile uses the generic C locale,
+   POSIX threads, the dual string ABI and the bundled time zone data.
+   The build applies the upstream dual-ABI I/O exception vtable change.
+   [hosted.c](hosted.c) registers unwind frames with libgcc at startup
+   and supplies C locale adapters for the SDK.
+3. The guest creates `/out/sdk/stage2` and runs the configuration, support
+   library builds, generators and compiler builds again. Every C and C++
+   compilation in this stage uses `/out/sdk/work/cc1` or `cc1plus`.
+   The build reuses the native assembler, linker and math prerequisites.
+   The application launchers are also compiled with GCC. The compiler
+   collects garbage after 15 percent growth above an 8 MiB minimum heap
+   to limit peak usage on the generated pattern matches.
+4. [verify.sh](verify.sh) runs the C17 and C++17 bootstrap tests, then
+   [hosted.cc](hosted.cc) and [modern.cc](modern.cc). These exercise
+   RTTI, exception cleanup, containers, regex, file streams, filesystem,
+   promises, thread-local storage, wide strings, ranges and formatting.
+   The harness checks the filesystem, reboots and repeats the tests.
+
+For application builds, use `/out/sdk/stage2/gcc` and
+`/out/sdk/stage2/g++`. Keep `/out/sdk/work` for its installed headers,
+startup support and libraries, and `/out/sdk/sdk` for the platform ABI
+and Binutils. Try the C++23 example in the SrvrOS shell.
+
+```sh
+cd /out/sdk/stage2
+./g++ -std=gnu++23 -o example ../port/modern.cc
+./example
+```
 
 ## Scope
 
-This profile targets single-threaded, statically linked x86-64 SrvrOS
-applications. The launchers use the [SrvrOS driver](../gcc/driver.c)
-and the minimal allocation ABI. C++ language support does not include
-a complete libstdc++ installation, exceptions or RTTI. The bootstrap
-does not build the GNU driver, libgcc, LTO, other languages or a second
-generation of GCC. Internal compiler errors use the no-unwinder variant
-of libbacktrace. The x86 machine description retains instruction patterns
-and attributes, with only the Pentium scheduling automaton enabled to
-limit generator memory. Use the default x86-64 target.
+This is a static x86-64 SrvrOS C and C++ port with the
+[SrvrOS driver](../gcc/driver.c). The build covers the hosted static
+library, including the C++17 filesystem implementation. Optional shared
+libraries, symbol versioning, the experimental Filesystem TS archive,
+the libstdc++ backtrace backend, the upstream GNU driver, LTO and other
+languages are outside this profile. C locale character conversion follows
+the SDK's ASCII support. No upstream DejaGNU conformance run is implied.
+
+Internal compiler errors use the no-unwinder variant of libbacktrace.
+The x86 machine description retains instruction patterns and attributes,
+with only the Pentium scheduling automaton enabled to limit generator
+memory. Use the default x86-64 target.
 
 GCC is distributed under the GPL. See the upstream COPYING3 and
 COPYING.RUNTIME files in the staged source tree. Keep the notices for
@@ -94,3 +141,12 @@ a 54,851,666-byte cc1 and a 58,400,895-byte cc1plus, then compiled and
 ran both probes at -O2. After a reboot it compiled, linked and ran both
 probes again. Both filesystem checks reported zero errors. Allow about
 an hour for the VM run on the MacBookAir6,1 test machine.
+
+On December 25 the offline Q35/KVM self-rebuild finished in 3 h 32 min
+including a second boot. The guest ran the recipes from Ports `902ea9b`
+with the kernel tracking change `69a50f5d8` and SDK changes `1366a703c`.
+It built the first GCC using the Clang seed, then compiled 957 units
+with GCC, including 192 objects in libstdc++.a and 15 in libgcc.a.
+The rebuilt cc1 was 49,911,032 bytes and cc1plus was 53,318,960 bytes.
+The C17, C++17, hosted library and C++23 checks passed on both boots.
+Both guest filesystem checks and the offline host check were clean.
