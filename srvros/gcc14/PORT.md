@@ -141,3 +141,12 @@ a 54,851,666-byte cc1 and a 58,400,895-byte cc1plus, then compiled and
 ran both probes at -O2. After a reboot it compiled, linked and ran both
 probes again. Both filesystem checks reported zero errors. Allow about
 an hour for the VM run on the MacBookAir6,1 test machine.
+
+On December 25 the offline Q35/KVM self-rebuild finished in 3 h 32 min
+including a second boot. The guest ran the recipes from Ports `902ea9b`
+with the kernel tracking change `69a50f5d8` and SDK changes `1366a703c`.
+It built the first GCC using the Clang seed, then compiled 957 units
+with GCC, including 192 objects in libstdc++.a and 15 in libgcc.a.
+The rebuilt cc1 was 49,911,032 bytes and cc1plus was 53,318,960 bytes.
+The C17, C++17, hosted library and C++23 checks passed on both boots.
+Both guest filesystem checks and the offline host check were clean.
