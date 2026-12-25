@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 import shutil
+import sys
 
 from recognizer import PARTS
 from target import LANGUAGES, LIBS, VERSION, read
@@ -50,7 +51,7 @@ def configure(cfg):
         '#define BUILDING_GCC_PATCHLEVEL 0\n#define BUILDING_GCC_VERSION 14004\n')
     Path('configargs.h').write_text(
         'static const char configuration_arguments[] = "SrvrOS x86-64 --enable-languages=c,c++";\n'
-        'static const char thread_model[] = "single";\n'
+        'static const char thread_model[] = "posix";\n'
         'static const struct { const char *name, *value; } configure_default_options[] = '
         '{ { "cpu", "generic" }, { "arch", "x86-64" } };\n')
     for name in ('bconfig', 'config'):
@@ -85,6 +86,8 @@ def configure(cfg):
         shutil.copyfile(SRC / path, Path(path).name)
     replace(Path('genattrtab.cc'), 'vsprintf (str, fmt, p);',
             'if ((unsigned) vsnprintf (str, sizeof str, fmt, p) >= sizeof str) abort ();')
+    replace(Path('xvasprintf.c'), '#include "vprintf-support.h"',
+            '#include <stdlib.h>\n#include "vprintf-support.h"')
     replace(Path('xvasprintf.c'), 'vsprintf (result, format, args);',
             'if ((unsigned) vsnprintf (result, total_width, format, args) >= (unsigned) total_width) abort ();')
 
@@ -105,20 +108,32 @@ def configure(cfg):
         (Path('md') / name).write_text(text)
 
 
-def profiles():
+def profiles(native=False):
     def write(name, flags, cpp=True):
-        options = ['-triple', 'x86_64-unknown-none', '-nostdsysteminc', '-nobuiltininc',
-                   '-mrelocation-model', 'static', '-emit-obj', '-w', '-O0', '-ffunction-sections',
-                   '-fdata-sections', '-Wno-c++11-narrowing', '-fgnuc-version=4.2.1', '-D__SRVROS__', '-fno-use-cxa-atexit']
-        if cpp:
-            options += ['-x', 'c++', '-std=gnu++17', '-fno-rtti', '-D_LIBCPP_HAS_THREAD_API_PTHREAD',
-                        '-D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE', '-D_LIBCPP_DISABLE_EXTERN_TEMPLATE',
-                        '-include', '../sdk/math.hpp', '-include', '../port/compat.hpp',
-                        '-isystem', '../sdk/cxx']
+        if native:
+            from stdcxx import compiler
+            options = compiler(cpp) + ['-DGCC14_COMPILER']
+            # GCC's default heuristic sees all guest RAM. A single compiler
+            # process has a smaller page-table budget, including the executable
+            # and stack. Collect early when compiling the generated matches.
+            options += ['--param=ggc-min-expand=15', '--param=ggc-min-heapsize=8192']
+            if cpp:
+                options += ['-fno-exceptions', '-fno-rtti', '-Wno-narrowing',
+                            '-isystem', '../work/cxx']
+            options += ['-isystem', '../work/include', '-isystem', '../sdk/include']
         else:
-            options += ['-x', 'c', '-std=gnu11']
-        options += ['-isystem', '../sdk/builtin', '-isystem', '../sdk/include',
-                    '-I../src/include', '-DHAVE_CONFIG_H', *flags]
+            options = ['-triple', 'x86_64-unknown-none', '-nostdsysteminc', '-nobuiltininc',
+                       '-mrelocation-model', 'static', '-emit-obj', '-w', '-O0', '-ffunction-sections',
+                       '-fdata-sections', '-Wno-c++11-narrowing', '-fgnuc-version=4.2.1', '-D__SRVROS__', '-fno-use-cxa-atexit']
+            if cpp:
+                options += ['-x', 'c++', '-std=gnu++17', '-fno-rtti', '-D_LIBCPP_HAS_THREAD_API_PTHREAD',
+                            '-D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE', '-D_LIBCPP_DISABLE_EXTERN_TEMPLATE',
+                            '-include', '../sdk/math.hpp', '-include', '../port/compat.hpp',
+                            '-isystem', '../sdk/cxx']
+            else:
+                options += ['-x', 'c', '-std=gnu11']
+            options += ['-isystem', '../sdk/builtin', '-isystem', '../sdk/include']
+        options += ['-I../src/include', '-DHAVE_CONFIG_H', *flags]
         if name in ('libiberty', 'generator'):
             options += ['-D' + key + '=gcc14_' + key for key in
                         ('getopt', 'optind', 'optarg', 'opterr', 'optopt')]
@@ -144,7 +159,7 @@ def profiles():
         write(name, flags + ['-DIN_GCC_FRONTEND', '-I../src/gcc/' + sub])
 
 
-def recipes(cfg):
+def recipes(cfg, native=False):
     # Keep each command within the interactive shell's argument and line
     # limits. GNU ld reads its long object lists from response files.
     lines = ['set -e']
@@ -183,7 +198,8 @@ def recipes(cfg):
         lines[:] = commands
 
     def save(name):
-        batch(name)
+        if not native:
+            batch(name)
         for line in lines:
             if len(line) >= 256 or len(re.findall(r'"[^"]*"|[^ ]+', line)) > 16:
                 raise ValueError('guest command too long: ' + line)
@@ -191,7 +207,10 @@ def recipes(cfg):
         lines[:] = ['set -e']
 
     def compile_file(unit, src, obj):
-        lines.append(f'{CC} -o {obj} --profile {unit}.args {src}')
+        if native:
+            lines.append(f'../work/native {unit}.args {src} {obj}')
+        else:
+            lines.append(f'{CC} -o {obj} --profile {unit}.args {src}')
         return obj
 
     def archive(name, objects):
@@ -200,6 +219,8 @@ def recipes(cfg):
         lines.append('/fat/bin/ar s ' + name + '.a')
 
     def link(name, objects, libraries):
+        if native:
+            libraries = [*libraries, '../work/hosted.o', '../work/libstdc++.a', '../work/libgcc.a']
         opts = ['-static', '--wrap=fopen', '-z', 'max-page-size=4096', '--gc-sections', '-T', 'app.ld',
                 '../sdk/lib/crt0.o', *objects, 'build-support.o', 'stdio.o', 'heap.o', '--start-group',
                 *libraries, '../sdk/lib/libsrvros.a', '--end-group']
@@ -342,11 +363,14 @@ def recipes(cfg):
 
 
 if __name__ == '__main__':
+    native = sys.argv[1:] == ['--rebuild']
+    if sys.argv[1:] and not native:
+        raise ValueError('unexpected configuration arguments')
     config = read()
     for name in [*LIBS, 'libcody', 'c-family', 'common', 'md', *(g + '-obj' for g in LANGUAGES)]:
         Path(name).mkdir(exist_ok=True)
     configure(config)
-    profiles()
+    profiles(native)
     script = (SDK / 'lib/app.ld').read_text().replace('. = 0x500000;', '. = 0x1000000;')
     # Keep empty load segments page-congruent with GNU ld, including
     # for applications with no global data or string constants.
@@ -355,6 +379,9 @@ if __name__ == '__main__':
         if script.count(marker) != 1:
             raise ValueError('unexpected SDK linker script')
         script = script.replace(marker, marker + '\n        BYTE(0)')
+    if native:
+        from stdcxx import unwind
+        script = unwind(script)
     Path('app.ld').write_text(script)
-    recipes(config)
-    print('GCC14_CONFIGURED')
+    recipes(config, native)
+    print('GCC14_REBUILD_CONFIGURED' if native else 'GCC14_CONFIGURED')
