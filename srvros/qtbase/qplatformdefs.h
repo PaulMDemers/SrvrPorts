@@ -1,0 +1,10 @@
+#pragma once
+#include "qglobal.h"
+#include <unistd.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/mman.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include "../common/posix/qplatformdefs.h"
