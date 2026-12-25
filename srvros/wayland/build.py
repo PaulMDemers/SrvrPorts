@@ -39,11 +39,10 @@ def run(*args, **kwargs):
     subprocess.run(args, check=True, timeout=180, **kwargs)
 
 
-def archives(fetch):
-    cache = OUT / 'archives'
+def archives(fetch, sources=SOURCES, cache=OUT / 'archives'):
     cache.mkdir(parents=True, exist_ok=True)
     result = {}
-    for name, (url, sha) in SOURCES.items():
+    for name, (url, sha) in sources.items():
         path = cache / url.split('/')[-1]
         if fetch and not path.exists():
             with tempfile.NamedTemporaryFile(dir=cache) as tmp:

@@ -15,12 +15,13 @@ and static build. Extraction and patching happen in a fresh build directory.
 Keep the upstream copyright and permission notices with any redistribution.
 
 From the paired SrvrOS checkout, use the usual Ubuntu build prerequisites,
-Python 3.12+, Pillow, GNU make, Bison, patch, curl and a host `wayland-scanner`
+Python 3.12+, Pillow, GNU make, Bison, gperf, patch, curl and a host `wayland-scanner`
 (tested with 1.24.0 from `libwayland-bin`).
 
 ```sh
 tools/host-env.sh make -j4 all srvros-sysroot
 tools/host-env.sh python3 ports/srvros/wayland/build.py --fetch
+tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
 tools/host-env.sh python3 tools/wayland_smoke.py
 ```
 
@@ -31,6 +32,32 @@ programs and runs them on a disposable exFAT disk. Guest commands include
 `run /fat/bin/deskd --bundle /fat/apps/Weston.app` and
 `run /fat/bin/deskd --bundle /fat/apps/Wayland.app` in separate sessions.
 The short-stride refusal runs as `run /fat/bin/wlbridge /fat/bin/wlbad`.
+
+## Client text libraries
+
+[fonts.py](fonts.py) separately pins Debian original archives for FreeType
+2.14.3+dfsg, Fontconfig 2.15.0, HarfBuzz 10.2.0 and Expat 2.8.3. Pass
+`--gperf PATH` to select a host gperf (tested with 3.3). Without `--fetch`
+all four archives must be present in `build/fonts/archives/`. The script
+verifies each digest, generates Fontconfig tables with the target compiler
+and host gperf, then stages headers, static libraries and license notices
+under `build/fonts/`. This software is based in part on the work of the
+FreeType Team.
+
+* [ftmodule.h](fonts/ftmodule.h) selects TrueType, SFNT and software
+  rasterization modules. The client uses unhinted grayscale outlines.
+* [fontconfig.h](fonts/fontconfig.h) describes the x86_64 SDK and supplies
+  the missing timeval comparison macro. The demo registers explicit files
+  in an application configuration. The port links static [Expat](fonts/expat.h)
+  with general entities disabled. System XML configuration, cache management
+  and discovery of user fonts are outside the tested subset.
+* The C++ wrapper builds HarfBuzz's combined source with the lean OpenType
+  configuration, without AAT or legacy support. The client uses blob-backed
+  faces and OpenType font functions. HarfBuzz and Fontconfig are built for
+  single-threaded use here.
+* The guest checks DejaVu Sans and DejaVu Sans Mono family selection, Latin
+  ligatures, Arabic shaping and visible antialiased glyphs. Weston and the
+  bridge do not link the text libraries.
 
 ## Compatibility contract
 
