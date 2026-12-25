@@ -59,6 +59,15 @@ FreeType Team.
   ligatures, Arabic shaping and visible antialiased glyphs. Weston and the
   bridge do not link the text libraries.
 
+## Qt client checks
+
+The build also stages generated xdg-shell, cursor-shape and tablet protocol
+descriptors in `build/wayland/protocol/` for the host compiler. Cursor-shape
+references tablet-tool metadata. The bridge exposes pointer shapes only,
+keeps the native arrow and advertises no tablet device. Its seat supports
+version 2 names and version 1 clients. See the [Qt Base port](../qtbase/PORT.md)
+for the independent host interaction and target compilation tests.
+
 ## Compatibility contract
 
 * [srvros.patch](srvros.patch) limits descriptor batches to four. Only

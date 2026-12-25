@@ -125,12 +125,20 @@ def build(work, sources, scanner):
         header = header.replace(f'@WAYLAND_VERSION_{key}@', value)
     (src / 'wayland-version.h').write_text(header)
     core = source / 'protocol/wayland.xml'
-    shell = protocols / 'stable/xdg-shell/xdg-shell.xml'
+    # Cursor-shape references tablet-tool metadata even for pointer-only
+    # compositors. No tablet global is advertised.
+    extensions = {
+        'xdg': 'stable/xdg-shell/xdg-shell.xml',
+        'cursor': 'staging/cursor-shape/cursor-shape-v1.xml',
+        'tablet': 'stable/tablet/tablet-v2.xml',
+    }
     for side in ('client', 'server'):
         run(scanner, f'{side}-header', core, src / f'wayland-{side}-protocol.h')
-        run(scanner, f'{side}-header', shell, src / f'xdg-{side}.h')
+        for name in ('xdg', 'cursor'):
+            run(scanner, f'{side}-header', protocols / extensions[name], src / f'{name}-{side}.h')
     run(scanner, 'public-code', core, src / 'protocol.c')
-    run(scanner, 'private-code', shell, src / 'xdg.c')
+    for name, xml in extensions.items():
+        run(scanner, 'private-code', protocols / xml, src / f'{name}.c')
 
     include = work / 'include'
     include.mkdir()
@@ -141,6 +149,7 @@ def build(work, sources, scanner):
             shutil.copyfile(header, include / header.name)
     shutil.copyfile(ffi / 'lib/libffi.a', lib / 'libffi.a')
     common = ['wayland-util', 'wayland-os', 'connection', 'protocol']
+    common.extend(['cursor', 'tablet'])
     sides = {'client': ['wayland-client'], 'server': ['wayland-server', 'event-loop', 'wayland-shm']}
     for name in [*common, *sides['client'], *sides['server'], 'xdg']:
         run(CC, '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections',
@@ -149,6 +158,10 @@ def build(work, sources, scanner):
     for side, files in sides.items():
         run(ZIG, 'ar', 'rcs', lib / f'libwayland-{side}.a', *(work / f'{n}.o' for n in common + files))
     shutil.copyfile(work / 'xdg.o', lib / 'xdg.o')
+    # Recompile the same protocol descriptors with the Linux host compiler.
+    (OUT / 'protocol').mkdir(exist_ok=True)
+    for name in extensions:
+        shutil.copyfile(src / f'{name}.c', OUT / f'protocol/{name}.c')
     xkbcommon(work, include, lib)
     weston_sample(work, include, lib)
     for path, label in [(work / XKB / 'LICENSE', XKB), (work / WESTON / 'COPYING', WESTON),
