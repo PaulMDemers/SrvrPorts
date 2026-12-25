@@ -15,6 +15,18 @@ console.log('runtime', process.platform, process.versions.v8, process.versions.u
 
 // Default to failure if the loop drains before the last callback arrives.
 process.exitCode = 1;
+const inspector = require('node:inspector');
+assert.equal(process.features.inspector, true);
+assert.equal(inspector.url(), undefined);
+const session = new inspector.Session();
+session.connect();
+let inspected = false;
+session.post('Runtime.getIsolateId', (error, result) => {
+  assert.ifError(error);
+  assert(result.id.length > 0);
+  inspected = true;
+  session.disconnect();
+});
 const order = [];
 process.nextTick(() => order.push('tick'));
 Promise.resolve().then(() => order.push('promise'));
@@ -25,6 +37,7 @@ setImmediate(() => {
     order.push('timer');
     fs.stat(__filename, (error, stat) => {
       assert.ifError(error);
+      assert(inspected);
       assert(stat.isFile() && stat.size > 0);
       order.push('stat');
       assert.deepEqual(order, ['tick', 'promise', 'microtask', 'immediate', 'timer', 'stat']);

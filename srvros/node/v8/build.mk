@@ -11,7 +11,7 @@ V8_LIBS := v8_base_without_compiler v8_compiler v8_initializers v8_snapshot \
 V8_ICU := icui18n icuucx icudata
 V8_CONFIG := --dest-os=srvros --dest-cpu=x64 --cross-compiling --fully-static \
     --without-npm --without-corepack --without-amaro --openssl-no-asm \
-    --without-inspector --with-intl=full-icu --without-node-snapshot --without-node-code-cache \
+    --with-intl=full-icu --without-node-snapshot --without-node-code-cache \
     --v8-disable-maglev --v8-disable-object-print --ninja
 
 .PHONY: node-v8-graph node-v8-host node-v8 check-node-v8

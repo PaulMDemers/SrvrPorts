@@ -100,8 +100,13 @@ registrations and uses the SrvrOS SDK linker response file.
 The executable enters upstream `node::Start` with Node's own V8 platform,
 isolate, environment, built-ins and event loop. The pre-V8 CLI patch and
 its standalone compatibility library are excluded. The static build
-disables Node snapshots, code cache, single-executable applications,
-Amaro and the inspector. M11 enabled the bundled SQLite engine.
+disables Node snapshots, code cache, single-executable applications
+and Amaro. M43 enables the V8 and Node inspectors in the full runtime.
+The SDK build uses the pinned GYP inspector generators, V8 inspector
+sources and CRDTP library. The runtime smoke test connects an in-process
+`node:inspector` session and requests the isolate ID without opening a port.
+The OS editor suite uses `--inspect-brk=127.0.0.1:0` for guest-local
+debugging. M11 enabled the bundled SQLite engine.
 The runtime retains V8's startup snapshot and uses the full ICU data
 bundled at the Node pin.
 
