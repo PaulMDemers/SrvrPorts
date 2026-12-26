@@ -43,6 +43,9 @@ def main():
         run("-c", "empty.S", "-o", "empty.o")
         (root / "many").write_text(' -r -o linked.o "two units.o" ' + "empty.o " * 260)
         run("@many")
+        sections = subprocess.check_output(["readelf", "-SW", root / "linked.o"], text=True)
+        stack = next(line for line in sections.splitlines() if ".note.GNU-stack" in line)
+        assert "X" not in stack.split("PROGBITS")[1]
         old = (root / "linked.o").read_bytes()
         for contents in ("@many", '"unterminated', "empty.o " * 513, "bad\\"):
             (root / "bad").write_text(contents)

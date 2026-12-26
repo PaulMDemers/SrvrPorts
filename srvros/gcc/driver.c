@@ -116,6 +116,8 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
 #ifdef SRVROS_GCC14
     args[n++] = "-D__SRVROS__";
     args[n++] = "-D__srvros__";
+    /* The SrvrOS fork ABI returns a 64-bit pid_t. */
+    args[n++] = "-fno-builtin-fork";
 #endif
 #ifdef SRVROS_GNU_CXX
     /* Account for the per-process mapping limit on large inputs. */
@@ -271,11 +273,18 @@ restore:
 static int assemble(char *source, char *object, int asm_input) {
     char gas[PATH_BYTES];
     snprintf(gas, sizeof gas, "%s/bin/gas", gnu_sdk);
-    char *args[] = {gas, "--64", "-o", object, source, NULL, NULL};
-#ifdef SRVROS_SYSTEM
-    if (pic) args[5] = "-mrelax-relocations=no";
+    char *args[9] = {gas, "--64", "-o", object, source};
+    int n = 5;
+#ifdef SRVROS_GCC14
+    /* SrvrOS always maps the process stack NX, including for assembly
+     * inputs without an explicit .note.GNU-stack. */
+    args[n++] = "--noexecstack";
 #endif
-    if (asm_input && debug) args[5] = "--gdwarf-2";
+#ifdef SRVROS_SYSTEM
+    if (pic) args[n++] = "-mrelax-relocations=no";
+#endif
+    if (asm_input && debug) args[n++] = "--gdwarf-2";
+    args[n] = NULL;
     return run(args);
 }
 
@@ -405,6 +414,12 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
     } else args[n++] = "-static";
     args[n++] = "-z";
     args[n++] = "max-page-size=4096";
+#ifdef SRVROS_GCC14
+    if (!soname) {
+        args[n++] = "-z";
+        args[n++] = "noexecstack";
+    }
+#endif
     if (link_script || (!soname && !partial)) {
         args[n++] = "-T";
         args[n++] = link_script ? link_script : script;
