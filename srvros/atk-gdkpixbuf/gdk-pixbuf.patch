@@ -1,0 +1,10 @@
+--- a/meson.build
++++ b/meson.build
+@@ -243 +243,3 @@
+-if gmodule_dep.type_name() == 'pkgconfig'
++if get_option('default_library') == 'static'
++  build_modules = false
++elif gmodule_dep.type_name() == 'pkgconfig'
+@@ -428 +430 @@
+-glib_compile_resources = find_program('glib-compile-resources')
++glib_compile_resources = find_program('glib-compile-resources', required: get_option('tests'))

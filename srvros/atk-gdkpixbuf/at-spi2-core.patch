@@ -1,0 +1,5 @@
+--- a/meson.build
++++ b/meson.build
+@@ -150 +150 @@
+-libxml_dep = dependency('libxml-2.0', version: libxml_req_version)
++libxml_dep = dependency('libxml-2.0', version: libxml_req_version, required: not get_option('atk_only'))
