@@ -49,7 +49,11 @@ static int same_file(const char *out, const char *source) {
                                    src.st_dev == dst.st_dev && src.st_ino == dst.st_ino);
 }
 
+#ifdef SRVROS_GCC14
+#define MAX_INPUTS 512
+#else
 #define MAX_INPUTS 64
+#endif
 #define PATH_BYTES 1024
 /* The live package keeps tools on the writable volume and the platform
  * SDK on the boot volume. Host checks mount both under a private root. */
@@ -80,7 +84,11 @@ static int same_file(const char *out, const char *source) {
 static char temp[MAX_INPUTS][PATH_BYTES];
 static char *front_flags[MAX_INPUTS];
 static int flags, stdinc = 1, stdcpp = 1;
-static int gnu, debug, phony, pic;
+#ifdef SRVROS_SYSTEM
+static int network;
+#endif
+static int gnu, debug, phony, pic, partial, no_crt, no_libs;
+static char *link_script;
 static const char *root, *sdk, *gnu_sdk;
 static char *deps, *target, *target_option = "-MQ";
 static char dep_temp[PATH_BYTES];
@@ -120,6 +128,16 @@ static int compile(char *source, char *path, enum kind kind, enum mode mode) {
         args[n++] = "-fno-use-cxa-atexit";
         args[n++] = "-fno-gnu-unique";
     }
+#endif
+#ifdef SRVROS_SYSTEM
+    args[n++] = "-Os";
+    args[n++] = "-ffreestanding";
+    args[n++] = "-fno-stack-protector";
+    args[n++] = "-fno-asynchronous-unwind-tables";
+    args[n++] = "-fno-unwind-tables";
+    args[n++] = "-ffunction-sections";
+    args[n++] = "-fdata-sections";
+    args[n++] = "-fno-strict-aliasing";
 #endif
     if (pic) args[n++] = "-fPIC";
     for (int i = 0; i < flags; ++i) args[n++] = front_flags[i];
@@ -254,19 +272,104 @@ static int assemble(char *source, char *object, int asm_input) {
     char gas[PATH_BYTES];
     snprintf(gas, sizeof gas, "%s/bin/gas", gnu_sdk);
     char *args[] = {gas, "--64", "-o", object, source, NULL, NULL};
+#ifdef SRVROS_SYSTEM
+    if (pic) args[5] = "-mrelax-relocations=no";
+#endif
     if (asm_input && debug) args[5] = "--gdwarf-2";
     return run(args);
 }
+
+#ifdef SRVROS_GCC14
+/* A command from make may be longer than the spawn ABI. Parse bounded,
+ * nonrecursive response files, preserving quotes and escaped spaces. */
+static char response[65536], *expanded[MAX_INPUTS + 1];
+static int expand(int argc, char **argv) {
+    size_t used = 0;
+    int n = 0;
+    for (int i = 0; i < argc; i++) {
+        if (!i || argv[i][0] != '@') {
+            if (n == MAX_INPUTS) return -1;
+            expanded[n++] = argv[i];
+            continue;
+        }
+        FILE *file = fopen(argv[i]+1, "r");
+        if (!file) { perror(argv[i]+1); return -1; }
+        char *s = response + used;
+        size_t len = fread(s, 1, sizeof response - used, file);
+        int bad = ferror(file);
+        if (fclose(file) || bad || len == sizeof response - used || memchr(s, 0, len)) return -1;
+        s[len] = 0;
+        used += len + 1;
+        while (*s) {
+            s += strspn(s, " \t\r\n");
+            if (!*s) break;
+            if (n == MAX_INPUTS) return -1;
+            char *dst = expanded[n++] = s;
+            int quote = 0;
+            while (*s) {
+                char ch = *s++;
+                if (!quote && strchr(" \t\r\n", ch)) break;
+                if (ch == '\\') {
+                    if (!*s) return -1;
+                    *dst++ = *s++;
+                } else if (quote && ch == quote) quote = 0;
+                else if (!quote && (ch == '"' || ch == '\'')) quote = ch;
+                else *dst++ = ch;
+            }
+            *dst = 0;
+            if (quote || expanded[n-1][0] == '@') return -1;
+        }
+    }
+    expanded[n] = NULL;
+    return n;
+}
+
+/* libiberty accepts @file. Keep the ordinary short invocation for small
+ * links and quote every argument on long ones, including embedded quotes. */
+static int link_command(char **args, int count, const char *out) {
+    size_t bytes = 0;
+    for (int i = 0; i < count; i++) bytes += strlen(args[i])+1;
+    if (count < 110 && bytes < 16384) return run(args);
+    char rsp[PATH_BYTES+1] = "@";
+    if (temporary(out, rsp+1, ".rsp", "link")) return 1;
+    FILE *file = fopen(rsp+1, "w");
+    int status = 1;
+    if (file) {
+        for (int i = 1; i < count; i++) {
+            fputc('"', file);
+            for (char *p = args[i]; *p; p++) {
+                if (*p == '\\' || *p == '"') fputc('\\', file);
+                fputc(*p, file);
+            }
+            fputs("\"\n", file);
+        }
+        int bad = ferror(file);
+        if (!fclose(file) && !bad) {
+            char *short_args[] = {args[0], rsp, NULL};
+            status = run(short_args);
+        }
+    }
+    unlink(rsp+1);
+    return status;
+}
+#endif
 
 static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *soname, int use_cpp) {
     char ld[PATH_BYTES], script[PATH_BYTES], crt[PATH_BYTES], libpath[PATH_BYTES];
     char libc[PATH_BYTES];
     snprintf(ld, sizeof ld, "%s/bin/gld", gnu_sdk);
 #ifdef SRVROS_GNU_CXX
+#ifdef SRVROS_SYSTEM
+    snprintf(script, sizeof script, "/build/sdk/lib/app.ld");
+    snprintf(crt, sizeof crt, "/build/sdk/lib/crt.o");
+    snprintf(libpath, sizeof libpath, "-L/build/sdk/lib");
+    snprintf(libc, sizeof libc, "/build/sdk/lib/libc.a");
+#else
     snprintf(script, sizeof script, "%s/hosted.ld", GCC14_LIB);
     snprintf(crt, sizeof crt, "%s/lib/crt0.o", gnu_sdk);
     snprintf(libpath, sizeof libpath, "-L%s/lib", gnu_sdk);
     snprintf(libc, sizeof libc, "%s/lib/libsrvros.a", gnu_sdk);
+#endif
 #else
     snprintf(script, sizeof script, "%s/app.ld", root);
 #ifdef SRVRPORTS
@@ -280,10 +383,11 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
     char ui[PATH_BYTES];
     snprintf(ui, sizeof ui, "%s/lib/libsrvrui.a", runtime);
 #endif
-    char *args[MAX_INPUTS + 24];
+    char *args[MAX_INPUTS + 40];
     int n = 0;
     args[n++] = ld;
-    if (soname) {
+    if (partial) args[n++] = "-r";
+    else if (soname) {
         /* The loader resolves sibling sonames and binds all slots before
          * publishing a handle. Do not use the static executable script. */
         args[n++] = "-shared";
@@ -301,21 +405,32 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
     } else args[n++] = "-static";
     args[n++] = "-z";
     args[n++] = "max-page-size=4096";
-    if (!soname) {
+    if (link_script || (!soname && !partial)) {
         args[n++] = "-T";
-        args[n++] = script;
+        args[n++] = link_script ? link_script : script;
     }
     args[n++] = "-o";
     args[n++] = out;
-    if (!nostdlib) args[n++] = crt;
+    if (!nostdlib && !no_crt) args[n++] = crt;
+#ifdef SRVROS_SYSTEM
+    if (!nostdlib && network) {
+        args[n++] = "/build/sdk/net/alloc.o";
+        args[n++] = "/build/sdk/net/stdio.o";
+        args[n++] = "/build/sdk/net/file.o";
+    }
+#endif
     for (int i = 0; i < count; ++i)
         if (strcmp(inputs[i], "-nostdlib") && strcmp(inputs[i], "-static"))
             args[n++] = inputs[i];
-    if (!soname) args[n++] = libpath;
-    if (!nostdlib) {
+    if (!soname && !partial) args[n++] = libpath;
+    if (!nostdlib && !no_libs) {
         args[n++] = "--start-group";
 #ifdef SRVROS_GNU_CXX
         args[n++] = "--gc-sections";
+#ifdef SRVROS_SYSTEM
+        args[n++] = "-s";
+        args[n++] = "/build/sdk/lib/libsrvrui.a";
+#endif
         if (use_cpp) {
             args[n++] = GCC14_LIB "/hosted.o";
             args[n++] = GCC14_LIB "/posix-stdio.o";
@@ -331,13 +446,20 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
         args[n++] = "--end-group";
     }
     args[n] = NULL;
+#ifdef SRVROS_GCC14
+    return link_command(args, n, out);
+#else
     return run(args);
+#endif
 }
 
 int main(int argc, char **argv) {
     const char *name = strrchr(argv[0], '/');
     int cpp = !strcmp(name ? name + 1 : argv[0], "g++");
 #ifdef SRVROS_GCC14
+    argc = expand(argc, argv);
+    if (argc < 1) return usage();
+    argv = expanded;
     gnu = 1;
     const char *version = "14.4.0";
     const char *tools = "GNU Binutils";
@@ -363,7 +485,12 @@ int main(int argc, char **argv) {
     root = getenv("SRVROS_GCC_ROOT");
     if (!root || !*root) root = GCC_ROOT;
     sdk = getenv("SRVROS_INCLUDE");
+#ifdef SRVROS_SYSTEM
+    sdk = "/build/sdk/include";
+    network = !strcmp(argv[0], "/build/sdk/net/cc");
+#else
     if (!sdk || !*sdk) sdk = SDK_HEADERS;
+#endif
     gnu_sdk = getenv("SRVROS_GNU_SDK");
     if (!gnu_sdk || !*gnu_sdk) gnu_sdk = GNU_ROOT;
     if (strlen(root) > PATH_BYTES - 24 || strlen(sdk) > PATH_BYTES - 3 ||
@@ -383,11 +510,63 @@ int main(int argc, char **argv) {
     enum mode mode = LINK;
     for (int i = 1; i < argc; ++i) {
         char *a = argv[i];
+        if (count >= MAX_INPUTS || flags >= 80) return usage();
         if (!strcmp(a, "-o") && !out && i + 1 < argc) out = argv[++i];
         else if (!strcmp(a, "-c") && mode == LINK) mode = COMPILE;
         else if (!strcmp(a, "-S") && mode == LINK) mode = ASSEMBLY;
         else if (!strcmp(a, "-E") && mode == LINK) mode = PREPROCESS;
         else if (!strcmp(a, "-fuse-ld=bfd")) gnu = 1;
+#ifdef SRVROS_GCC14
+        else if (!strcmp(a, "-r")) partial = 1;
+        else if (!strcmp(a, "-nostartfiles")) no_crt = 1;
+        else if (!strcmp(a, "-nodefaultlibs")) no_libs = 1;
+        else if (!strncmp(a, "-T", 2)) {
+            if (link_script || (!a[2] && ++i >= argc)) return usage();
+            link_script = a[2] ? a+2 : argv[i];
+        } else if (!strncmp(a, "-Wl,", 4) || !strcmp(a, "-Xlinker")) {
+            int single = a[1] == 'X';
+            if (single && ++i >= argc) return usage();
+            char *arg = single ? argv[i] : a+4;
+            do {
+                char *next = single ? NULL : strchr(arg, ',');
+                if (next) *next++ = 0;
+                if (!*arg || count >= MAX_INPUTS || !strncmp(arg, "-o", 2) ||
+                    !strncmp(arg, "--output", 8) || *arg == '@') return usage();
+                if (!strcmp(arg, "-T") && next) {
+                    arg = next;
+                    next = strchr(arg, ',');
+                    if (next) *next++ = 0;
+                    if (!*arg || link_script) return usage();
+                    link_script = arg;
+                } else {
+                    types[count] = LINK_INPUT;
+                    input[count++] = arg;
+                }
+                arg = next;
+            } while (arg);
+        } else if (!strcmp(a, "-pipe") || !strcmp(a, "-no-pie")) continue;
+        else if (!strcmp(a, "-isystem") || !strcmp(a, "-include") || !strcmp(a, "-iquote") ||
+                 !strcmp(a, "-idirafter") || !strcmp(a, "-imacros")) {
+            if (++i >= argc) return usage();
+            front_flags[flags++] = a;
+            front_flags[flags++] = argv[i];
+        } else if (!strcmp(a, "-s") || !strcmp(a, "-L") || !strcmp(a, "-l")) {
+            types[count] = LINK_INPUT;
+            input[count++] = a;
+            if (strcmp(a, "-s")) {
+                if (++i >= argc || count == MAX_INPUTS) return usage();
+                types[count] = LINK_INPUT;
+                input[count++] = argv[i];
+            }
+        } else if (!strncmp(a, "-m", 2) || !strcmp(a, "-w") || !strcmp(a, "-v") ||
+                   !strcmp(a, "-P") || !strcmp(a, "-dM") || !strncmp(a, "-gdwarf-", 8) ||
+                   !strncmp(a, "-fno-", 5) || !strncmp(a, "-fvisibility=", 13) ||
+                   !strcmp(a, "-ffunction-sections") || !strcmp(a, "-fdata-sections") ||
+                   !strcmp(a, "-fcommon") || !strcmp(a, "-fomit-frame-pointer") ||
+                   !strcmp(a, "-funwind-tables") || !strcmp(a, "-fasynchronous-unwind-tables") ||
+                   !strcmp(a, "-fwrapv") || !strcmp(a, "-fsigned-char") || !strcmp(a, "-funsigned-char"))
+            front_flags[flags++] = a;
+#endif
         else if (!strcmp(a, "-fPIC") || !strcmp(a, "-fpic")) pic = 1;
         else if (!strcmp(a, "-shared")) shared = 1;
         else if (!strcmp(a, "-g") || !strcmp(a, "-gdwarf-2")) debug = 1;
@@ -454,6 +633,11 @@ int main(int argc, char **argv) {
         }
     }
     if (!files || (out && !*out) || (dso_input && !shared)) return usage();
+    if (partial) {
+        if (mode != LINK || shared) return usage();
+        nostdlib = 1;
+        support = 0;
+    }
     char *soname = NULL;
     if (shared) {
         if (!gnu || !out || mode != LINK || force_static) return usage();
@@ -588,7 +772,7 @@ int main(int argc, char **argv) {
         result = gnu ? gnu_link(output, args, n, nostdlib, soname, support) : run(args);
     }
     while (made) unlink(temp[--made]);
-    if (!result && output == staged && chmod(staged, mode == LINK && !shared ? 0755 : 0644)) {
+    if (!result && output == staged && chmod(staged, mode == LINK && !shared && !partial ? 0755 : 0644)) {
         perror("gcc: cannot set output mode");
         result = 1;
     }
