@@ -60,22 +60,26 @@ shutdown. The build requires native `ppoll` because eventfd descriptors
 start at 3000, above the 1024-descriptor range of the select fallback.
 
 The [CMake targets](CMakeLists.txt) live in the Qt build tree. Use
-`--build widgets` to request the experimental GUI link as well. To
+`--build widgets` to build the greeting and editor applications. To
 continue after a core build with the same host tools on PATH, run
-`ninja -C build/qt/native/target -j2 srvros_hello`. With a private Qt
+`ninja -C build/qt/native/target -j2 srvros_hello srvros_editor`. With a private Qt
 prefix export its `lib/x86_64-linux-gnu` in `LD_LIBRARY_PATH` first.
 Rerunning the Python driver re-extracts Qt and configures from scratch.
 
 The target link includes the static Wayland integration and xdg-shell
 plugins via Qt's CMake targets and imports them in the application. The
-port keeps optional cursor, clipboard and drag-and-drop code under the
-matching Qt feature checks. The SrvrOS desktop supplies the pointer.
+port requires Qt clipboard and Wayland data-device support. The SrvrOS
+desktop supplies the pointer and plain-text clipboard. Qt menus use xdg
+popups and QInputDialog supplies typed paths without QFileDialog.
+The [clipboard patch](editor.patch) guards drag-only headers when
+drag-and-drop is disabled and retries short clipboard writes on pipes.
+
 After building the Wayland fonts, run the following from the OS checkout
 to exercise the application on a disposable desktop.
 
 ```sh
 tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
-tools/host-env.sh python3 tools/wayland_smoke.py --qt
+tools/host-env.sh python3 tools/wayland_smoke.py --qt --editor
 ```
 
 ## Wayland keyboard
@@ -90,7 +94,8 @@ Qt reads the complete US keymap from the seat descriptor. Its XKB context
 does not search system include paths or use environment layout names.
 The bridge supplies the modifier masks and Qt translates the evdev codes
 into key events. The port omits Compose and the X11 layout database.
-The optional guest test exercises a line edit, Return and the button.
+The optional guest tests exercise a line edit, Return, a button and a
+multiline editor with modal dialogs, menus and clipboard transfers.
 
 ## Limits
 

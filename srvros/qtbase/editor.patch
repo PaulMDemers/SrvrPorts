@@ -1,0 +1,41 @@
+--- a/src/plugins/platforms/wayland/qwaylanddatadevice.cpp
++++ b/src/plugins/platforms/wayland/qwaylanddatadevice.cpp
+@@ -8,5 +8,4 @@
+ #include "qwaylanddataoffer_p.h"
+ #include "qwaylanddatasource_p.h"
+-#include "qwaylanddnd_p.h"
+ #include "qwaylandinputdevice_p.h"
+ #include "qwaylanddisplay_p.h"
+@@ -23,5 +22,8 @@
+ #include <qpa/qplatformclipboard.h>
+ #endif
++#if QT_CONFIG(draganddrop)
++#include "qwaylanddnd_p.h"
+ #include <qpa/qplatformdrag.h>
++#endif
+ #include <qpa/qwindowsysteminterface.h>
+
+--- a/src/plugins/platforms/wayland/qwaylanddatasource.cpp
++++ b/src/plugins/platforms/wayland/qwaylanddatasource.cpp
+@@ -12,4 +12,5 @@
+ #include <QtCore/QDebug>
+
++#include <errno.h>
+ #include <unistd.h>
+ #include <signal.h>
+@@ -61,6 +62,13 @@
+         // call will just remove O_NONBLOCK.
+         fcntl(fd, F_SETFL, O_WRONLY);
+-        ssize_t unused = write(fd, content.constData(), content.size());
+-        Q_UNUSED(unused);
++        // A blocking SrvrOS pipe may complete a short write.
++        for (qsizetype offset = 0; offset < content.size();) {
++            ssize_t n = write(fd, content.constData() + offset, content.size() - offset);
++            if (n < 0 && errno == EINTR)
++                continue;
++            if (n <= 0)
++                break;
++            offset += n;
++        }
+         sigaction(SIGPIPE, &oldAction, nullptr);
+     }
