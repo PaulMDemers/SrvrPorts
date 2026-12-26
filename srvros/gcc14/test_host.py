@@ -7,7 +7,8 @@ import sys
 import tempfile
 
 from recognizer import PARTS
-from stage import required, stage
+from stage import hosted_inputs, required, stage
+import stdcxx
 from target import HERE, LANGUAGES, read
 
 
@@ -18,7 +19,7 @@ def check(src, work):
             raise ValueError('missing input ' + name)
     (work.parent / 'src').symlink_to(src)
     (work.parent / 'sdk/lib').mkdir(parents=True)
-    (work.parent / 'sdk/lib/app.ld').write_text('. = 0x500000;\n*(.rodata*)\n*(.data*)\n')
+    (work.parent / 'sdk/lib/app.ld').write_text('. = 0x500000;\n*(.rodata*)\n*(.data*)\nKEEP(*(.eh_frame))\n')
     work.mkdir()
     subprocess.run([sys.executable, '-B', HERE / 'configure.py'], cwd=work, check=True)
     inputs = [src / 'gcc' / (opt + suffix)
@@ -50,13 +51,57 @@ def check(src, work):
     print('GCC14_PROFILE_OK', sum(len(cfg[group]) for group in LANGUAGES), 'compiler units')
 
 
+def check_rebuild(src, work):
+    for name in hosted_inputs():
+        if not (src / name).is_file():
+            raise ValueError('missing runtime input ' + name)
+    # Check the installation and all generated compiler commands without
+    # executing a target binary or using a host compiler's system headers.
+    subprocess.run([sys.executable, '-B', HERE / 'stdcxx.py'], cwd=work, check=True)
+    cfg = stdcxx.read()
+    paths = [line.split()[0] for line in cfg['headers']]
+    if len(set(paths)) != len(paths) or any(not (work / 'cxx' / p).is_file() for p in paths):
+        raise ValueError('missing or repeated installed header')
+    lines = (work / 'std.sh').read_text().splitlines()
+    commands = [s.split() for s in lines if s.startswith('./native ')]
+    expected = [row.split()[0] for row in cfg['units']]
+    if [cmd[2].removeprefix('../src/libstdc++-v3/') for cmd in commands
+            if cmd[3].startswith('std')] != expected:
+        raise ValueError('incorrect libstdc++ source selection')
+    for _, profile, path, obj in commands:
+        if not (work / path).is_file() or not obj.endswith('.o'):
+            raise ValueError(path)
+        options = (work / profile).read_text().splitlines()
+        if options[0] not in ('../work/cc1', '../work/cc1plus') or len(options) >= 112:
+            raise ValueError(profile)
+    stage2 = work.parent / 'stage2'
+    stage2.mkdir()
+    subprocess.run([sys.executable, '-B', HERE / 'configure.py', '--rebuild'], cwd=stage2, check=True)
+    for script in stage2.glob('*.sh'):
+        if 'clang' in script.read_text():
+            raise ValueError('seed still referenced in ' + script.name)
+    for group in ('backend', 'front', 'cc1', 'cc1plus'):
+        args = (stage2 / (group + '.args')).read_text().splitlines()
+        if args[0] != '../work/cc1plus' or '--param=ggc-min-expand=15' not in args:
+            raise ValueError('incorrect rebuild profile for ' + group)
+    for group in ('cc1', 'cc1plus'):
+        link = (stage2 / (group + '.link')).read_text().splitlines()
+        for lib in ('../work/libgcc.a', '../work/libstdc++.a'):
+            if link.count(lib) != 1:
+                raise ValueError('wrong link inputs for ' + group)
+    print('GCC14_REBUILD_PROFILE_OK', len(paths), 'headers', len(expected), 'library sources')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('release', type=Path, help='verified source archive or staged directory')
+    parser.add_argument('--rebuild', action='store_true')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         source = args.release.resolve()
         if not source.is_dir():
             source = Path(tmp) / 'release'
-            stage(args.release, source)
+            stage(args.release, source, args.rebuild)
         check(source, Path(tmp) / 'work')
+        if args.rebuild:
+            check_rebuild(source, Path(tmp) / 'work')
