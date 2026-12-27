@@ -28,7 +28,7 @@ def prepare(archive, directory, native):
         tar.extractall(directory, filter='data')
     run('patch', '--batch', '-p1', '-F0', '-i', PORT / 'srvros.patch', cwd=source)
     if native:
-        for name in ('native.patch', 'xkb.patch', 'editor.patch'):
+        for name in ('native.patch', 'xkb.patch', 'editor.patch', 'drag.patch'):
             run('patch', '--batch', '-p1', '-F0', '-i', PORT / name, cwd=source)
     spec = source / 'mkspecs/srvros-clang'
     spec.mkdir(exist_ok=True)
@@ -58,12 +58,61 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
     return source, toolchain
 
 
+def compile_drag(target, environment):
+    def compile_object(obj):
+        command = subprocess.check_output(['ninja', '-t', 'commands', '-s', obj],
+                                          cwd=target, env=environment, text=True)
+        print(f'Compiling {obj}', flush=True)
+        run(*shlex.split(command), cwd=target, env=environment)
+
+    # Use the generated per-file commands. A normal Ninja object target
+    # pulls in complete QtCore and QtGui archives via autogen ordering.
+    run('ninja', '-C', target, '-j2', 'Core_sync_headers', 'Gui_sync_headers',
+        'Widgets_sync_headers', 'WaylandGlobalPrivate_sync_headers',
+        'WaylandClient_sync_headers', env=environment)
+    for path, module, sources in (
+        ('gui', 'Gui', ('kernel/qdrag', 'kernel/qsimpledrag', 'kernel/qdnd')),
+        ('widgets', 'Widgets', ('widgets/qwidgettextcontrol', 'widgets/qplaintextedit')),
+        ('plugins/platforms/wayland', 'WaylandClient',
+         ('qwaylanddnd', 'qwaylandintegration', 'qwaylanddatadevice', 'qwaylanddataoffer', 'qwaylanddatasource')),
+    ):
+        directory = target / 'src' / path
+        info = directory / 'CMakeFiles' / f'{module}_autogen.dir/AutogenInfo.json'
+        if module == 'WaylandClient':
+            # The scanner's C++ sources are inputs to AUTOMOC, but their
+            # regular Ninja targets also order the complete GUI library.
+            generated = [h.with_suffix('.cpp') for h in directory.glob('qwayland-*.h')]
+            generated += [directory / (h.stem[1:] + '-protocol.c') for h in generated]
+            for output in generated:
+                command = subprocess.check_output(
+                    ['ninja', '-t', 'commands', '-s', output.relative_to(target)],
+                    cwd=target, env=environment, text=True)
+                args = shlex.split(command)
+                if args[:3] != ['cd', str(directory), '&&'] or args[-2:] != ['>', str(output)]:
+                    raise RuntimeError(f'Unexpected Qt scanner command for {output}')
+                with output.open('wb') as stream:
+                    if args[-4] == '<':
+                        with open(args[-3], 'rb') as src:
+                            run(*args[3:-4], cwd=directory, env=environment, stdin=src, stdout=stream)
+                    else:
+                        run(*args[3:-2], cwd=directory, env=environment, stdout=stream)
+        run('cmake', '-E', 'cmake_autogen', info, 'MinSizeRel', cwd=directory, env=environment)
+        for source in sources:
+            compile_object(f'src/{path}/CMakeFiles/{module}.dir/{source}.cpp.obj')
+
+    targets = subprocess.check_output(['ninja', '-t', 'targets', 'all'], cwd=target,
+                                      env=environment, text=True)
+    editor, = [line.split(':', 1)[0] for line in targets.splitlines()
+               if 'srvros_editor.dir/' in line and '/editor.cpp.obj:' in line]
+    compile_object(editor)
+
+
 def configure(prefix, scanner, archive, build):
     lib = prefix / 'lib/x86_64-linux-gnu'
     environment = dict(os.environ, LD_LIBRARY_PATH=str(lib), PKG_CONFIG_LIBDIR=os.devnull,
                        PKG_CONFIG_PATH='')
     native = build != 'probe'
-    directory = OUT / ('native' if native else 'cross')
+    directory = OUT / ('drag-probe' if build == 'drag-probe' else 'native' if native else 'cross')
     directory.mkdir(exist_ok=True)
     source, toolchain = prepare(archive, directory, native)
     target = directory / 'target'
@@ -76,7 +125,7 @@ def configure(prefix, scanner, archive, build):
         # Static raster client with the Unix event loop and xdg-shell.
         enabled += (
             'poll_ppoll', 'freetype', 'harfbuzz', 'xkbcommon', 'clipboard', 'wayland_datadevice',
-            'menu', 'menubar', 'textedit', 'inputdialog', 'messagebox', 'wheelevent',
+            'menu', 'menubar', 'textedit', 'inputdialog', 'messagebox', 'wheelevent', 'draganddrop',
         )
         disabled += (
             'stack_protector', 'backtrace', 'process', 'inotify', 'library', 'timezone',
@@ -85,7 +134,7 @@ def configure(prefix, scanner, archive, build):
             'wayland_client_primary_selection', 'sessionmanager',
             'whatsthis', 'imageformatplugin', 'jpeg', 'gif', 'png', 'pdf', 'filedialog',
             'textmarkdownreader', 'textmarkdownwriter', 'textodfwriter', 'accessibility',
-            'draganddrop', 'qtgui_threadpool', 'vnc', 'directfb', 'linuxfb',
+            'qtgui_threadpool', 'vnc', 'directfb', 'linuxfb',
             'openssl', 'evdev', 'fontdialog', 'colordialog', 'scroller', 'mdiarea',
             'wizard', 'calendarwidget', 'dockwidget', 'splashscreen', 'toolbox',
             'lcdnumber', 'graphicseffect', 'undoview', 'tablewidget', 'treewidget',
@@ -93,7 +142,8 @@ def configure(prefix, scanner, archive, build):
             'columnview',
         )
         options = [
-            f'-DSRVROS_ROOT={ROOT}', '-DQT_UNITY_BUILD=ON', '-DQT_UNITY_BUILD_BATCH_SIZE=10',
+            f'-DSRVROS_ROOT={ROOT}', '-DQT_UNITY_BUILD=' + ('OFF' if build == 'drag-probe' else 'ON'),
+            '-DQT_UNITY_BUILD_BATCH_SIZE=10',
             f'-DXKB_INCLUDE_DIR={WAYLAND}/include',
             f'-DXKB_LIBRARY={WAYLAND}/lib/libxkbcommon.a',
         ]
@@ -117,6 +167,9 @@ def configure(prefix, scanner, archive, build):
     for feature in enabled:
         if f'QT_FEATURE_{feature}:INTERNAL=ON' not in cache:
             raise RuntimeError(f'Qt disabled required feature {feature}')
+    if build == 'drag-probe':
+        compile_drag(target, environment)
+        return
     if native:
         targets = ['srvros_qtcore']
         if build == 'widgets':
@@ -142,7 +195,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fetch', action='store_true', help='download missing pinned sources')
     parser.add_argument('--qt-prefix', type=Path, default=Path('/usr'))
-    parser.add_argument('--build', choices=('probe', 'core', 'widgets'), default='probe',
+    parser.add_argument('--build', choices=('probe', 'core', 'widgets', 'drag-probe'), default='probe',
                         help='compile the sample object or build native static libraries')
     parser.add_argument('--scanner', default='wayland-scanner')
     args = parser.parse_args()

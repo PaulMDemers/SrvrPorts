@@ -1,0 +1,21 @@
+--- a/src/plugins/platforms/wayland/qwaylanddatadevice.cpp
++++ b/src/plugins/platforms/wayland/qwaylanddatadevice.cpp
+@@ -209,6 +209,8 @@
+         platformDrag->setDropResponse(response);
+         platformDrag->finishDrag();
+-    } else if (m_dragOffer) {
++    } else if (m_dragOffer && response.isAccepted()) {
+         m_dragOffer->finish();
++    } else {
++        m_dragOffer.reset();
+     }
+ }
+--- a/src/widgets/widgets/qwidgettextcontrol.cpp
++++ b/src/widgets/widgets/qwidgettextcontrol.cpp
+@@ -531,5 +531,5 @@
+     if (interactionFlags & Qt::TextEditable) {
+         actions |= Qt::MoveAction;
+-        action = drag->exec(actions, Qt::MoveAction);
++        action = drag->exec(actions, Qt::CopyAction);
+     } else {
+         action = drag->exec(actions, Qt::CopyAction);
