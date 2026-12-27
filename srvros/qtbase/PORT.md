@@ -71,8 +71,23 @@ plugins via Qt's CMake targets and imports them in the application. The
 port requires Qt clipboard and Wayland data-device support. The SrvrOS
 desktop supplies the pointer and plain-text clipboard. Qt menus use xdg
 popups and QInputDialog supplies typed paths without QFileDialog.
-The [clipboard patch](editor.patch) guards drag-only headers when
-drag-and-drop is disabled and retries short clipboard writes on pipes.
+Native builds require Qt's draganddrop feature. The [clipboard patch](editor.patch)
+retries short writes on pipes. The [drag patch](drag.patch) gives editable
+text a copy default and prevents a refused drop from confirming a move.
+
+For a compile-only check, run the following from SrvrOS with the same host
+prefix and scanner as the full build.
+
+```sh
+tools/host-env.sh python3 ports/srvros/qtbase/configure.py --build drag-probe
+```
+
+The probe extracts the pinned source into `build/qt/drag-probe/`, runs
+Qt's header, protocol and meta-object generators and compiles the drag,
+text control, Wayland integration and editor objects against the target
+SDK. It leaves the staged libraries and editor in `build/qt/native/`
+unchanged. Run `--build widgets` to link a new editor before testing
+native Qt selection drags. Older staged editors retain the local gesture.
 
 After building the Wayland fonts, run the following from the OS checkout
 to exercise the application on a disposable desktop.
