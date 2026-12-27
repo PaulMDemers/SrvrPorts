@@ -28,8 +28,9 @@ def prepare(archive, directory, native):
         tar.extractall(directory, filter='data')
     run('patch', '--batch', '-p1', '-F0', '-i', PORT / 'srvros.patch', cwd=source)
     if native:
-        for name in ('native.patch', 'xkb.patch', 'editor.patch', 'drag.patch', 'shm.patch'):
+        for name in ('native.patch', 'xkb.patch', 'editor.patch', 'drag.patch', 'shm.patch', 'dialog.patch'):
             run('patch', '--batch', '-p1', '-F0', '-i', PORT / name, cwd=source)
+        shutil.copyfile(PORT / 'qsrvrosfiledialog_p.h', source / 'src/widgets/dialogs/qsrvrosfiledialog_p.h')
     spec = source / 'mkspecs/srvros-clang'
     spec.mkdir(exist_ok=True)
     shutil.copyfile(PORT / 'qplatformdefs.h', spec / 'qplatformdefs.h')
@@ -125,14 +126,14 @@ def configure(prefix, scanner, archive, build):
         # Static raster client with the Unix event loop and xdg-shell.
         enabled += (
             'poll_ppoll', 'freetype', 'harfbuzz', 'xkbcommon', 'clipboard', 'wayland_datadevice',
-            'menu', 'menubar', 'textedit', 'inputdialog', 'messagebox', 'wheelevent', 'draganddrop',
+            'menu', 'menubar', 'textedit', 'inputdialog', 'messagebox', 'filedialog', 'wheelevent', 'draganddrop',
         )
         disabled += (
             'stack_protector', 'backtrace', 'process', 'inotify', 'library', 'timezone',
             'filesystemwatcher', 'concurrent', 'testlib', 'gtk3', 'systemtrayicon',
             'graphicsview', 'wayland_client_wl_shell', 'wayland_client_fullscreen_shell_v1',
             'wayland_client_primary_selection', 'sessionmanager',
-            'whatsthis', 'imageformatplugin', 'jpeg', 'gif', 'png', 'pdf', 'filedialog',
+            'whatsthis', 'imageformatplugin', 'jpeg', 'gif', 'png', 'pdf',
             'textmarkdownreader', 'textmarkdownwriter', 'textodfwriter', 'accessibility',
             'qtgui_threadpool', 'vnc', 'directfb', 'linuxfb',
             'openssl', 'evdev', 'fontdialog', 'colordialog', 'scroller', 'mdiarea',

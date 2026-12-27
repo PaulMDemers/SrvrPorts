@@ -70,7 +70,7 @@ The target link includes the static Wayland integration and xdg-shell
 plugins via Qt's CMake targets and imports them in the application. The
 port requires Qt clipboard and Wayland data-device support. The SrvrOS
 desktop supplies the pointer and plain-text clipboard. Qt menus use xdg
-popups and the editor browses folders with Qt widgets without QFileDialog.
+popups. The editor uses the standard QFileDialog convenience functions.
 The [shared memory patch](shm.patch) unlinks each Wayland temporary file
 immediately after creation, before Qt resizes it. Open descriptors and
 mappings retain the pixels in memory. This avoids writing a full-size
@@ -115,6 +115,22 @@ The bridge supplies the modifier masks and Qt translates the evdev codes
 into key events. The port omits Compose and the X11 layout database.
 The optional guest tests exercise a line edit, Return, a button and a
 multiline editor with modal dialogs, menus and clipboard transfers.
+
+## Native file dialogs
+
+The widget build enables `QT_FEATURE_filedialog`. The [dialog patch](dialog.patch)
+selects the [SrvrOS helper](qsrvrosfiledialog_p.h) for QFileDialog in
+a private Wayland session. It supports one local document, carries the
+starting directory or selected name, returns a local URL and asks before
+replacing an existing file unless the application suppresses confirmation.
+The Qt editor handles that prompt itself. Directory mode, multiple selections,
+custom filters and explicit non-native dialogs retain the Qt widget path.
+Only the single-document desktop path has guest coverage.
+
+After rebuilding with `--build widgets`, run
+`tools/host-env.sh python3 tools/wayland_smoke.py --editor --windows --kernel build/kernel/srvros.elf`
+in the matched OS tree. This exercises the native desktop picker, cancellation,
+a missing file, clipboard editing and reopening the persisted document.
 
 ## Limits
 

@@ -121,6 +121,8 @@ def build(work, sources, jobs):
         patch = PORT / (name.split('-')[0] + '.patch')
         subprocess.run(['patch', '--batch', '-p1', '-F0', '-i', patch],
                        cwd=work / name, check=True, timeout=20)
+    subprocess.run(['patch', '--batch', '-p1', '-F0', '-i', PORT / 'dialog.patch'],
+                   cwd=work / GTK, check=True, timeout=20)
     # Only the two Khronos platform headers are needed from libglvnd.
     for header in ('EGL/eglplatform.h', 'KHR/khrplatform.h'):
         (inc / header).parent.mkdir(exist_ok=True)
