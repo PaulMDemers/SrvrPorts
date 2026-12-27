@@ -98,4 +98,4 @@ Enter or click **Say hello**. Close with Super+W.
 The build targets the software-rendered sample. External display sockets,
 GPU drivers, X11, AT-SPI, dynamic input modules, print services and the
 full upstream GTK test suite are outside this milestone. The GdkPixbuf
-prefix supplies PNG only. Preserve the notices under `share/licenses`.
+prefix supplies PNG and GIF decoding after rebuilding both ports. Preserve the notices under `share/licenses`.

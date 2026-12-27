@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage ATK and GdkPixbuf with a built-in PNG codec for the SrvrOS SDK."""
+"""Stage ATK and GdkPixbuf with built-in PNG and GIF support for the SrvrOS SDK."""
 
 import argparse
 import json
@@ -99,7 +99,7 @@ c_args = ['-ffunction-sections', '-fdata-sections']
         (ATK, 'atk/libatk-1.0.a', ['-Datk_only=true', '-Duse_systemd=false', '-Dgtk2_atk_adaptor=false']),
         (PIXBUF, 'gdk-pixbuf/libgdk_pixbuf-2.0.a',
          ['-Dtests=false', '-Dinstalled_tests=false', '-Dman=false', '-Dgio_sniffing=false',
-          '-Dpng=enabled', '-Dbuiltin_loaders=png']),
+          '-Dpng=enabled', '-Dgif=enabled', '-Dbuiltin_loaders=png,gif']),
     ]:
         obj = work / (name + '-build')
         subprocess.run(['meson', 'setup', obj, work / name, '--cross-file', cross, '--prefix', prefix,
