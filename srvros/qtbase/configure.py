@@ -59,7 +59,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
     return source, toolchain
 
 
-def compile_drag(target, environment):
+def compile_probe(target, environment, media):
     def compile_object(obj):
         command = subprocess.check_output(['ninja', '-t', 'commands', '-s', obj],
                                           cwd=target, env=environment, text=True)
@@ -71,12 +71,21 @@ def compile_drag(target, environment):
     run('ninja', '-C', target, '-j2', 'Core_sync_headers', 'Gui_sync_headers',
         'Widgets_sync_headers', 'WaylandGlobalPrivate_sync_headers',
         'WaylandClient_sync_headers', env=environment)
-    for path, module, sources in (
-        ('gui', 'Gui', ('kernel/qdrag', 'kernel/qsimpledrag', 'kernel/qdnd')),
-        ('widgets', 'Widgets', ('widgets/qwidgettextcontrol', 'widgets/qplaintextedit')),
-        ('plugins/platforms/wayland', 'WaylandClient',
-         ('qwaylanddnd', 'qwaylandintegration', 'qwaylanddatadevice', 'qwaylanddataoffer', 'qwaylanddatasource')),
-    ):
+    if media:
+        run('ninja', '-C', target, '-j2', 'PngPrivate_sync_headers', 'ZlibPrivate_sync_headers', env=environment)
+        compile_object('src/3rdparty/libpng/CMakeFiles/BundledLibpng.dir/png.c.obj')
+        units = (
+            ('gui', 'Gui', ('image/qpnghandler',)),
+            ('widgets', 'Widgets', ('itemviews/qlistwidget', 'itemviews/qtreewidget', 'itemviews/qtablewidget')),
+        )
+    else:
+        units = (
+            ('gui', 'Gui', ('kernel/qdrag', 'kernel/qsimpledrag', 'kernel/qdnd')),
+            ('widgets', 'Widgets', ('widgets/qwidgettextcontrol', 'widgets/qplaintextedit')),
+            ('plugins/platforms/wayland', 'WaylandClient',
+             ('qwaylanddnd', 'qwaylandintegration', 'qwaylanddatadevice', 'qwaylanddataoffer', 'qwaylanddatasource')),
+        )
+    for path, module, sources in units:
         directory = target / 'src' / path
         info = directory / 'CMakeFiles' / f'{module}_autogen.dir/AutogenInfo.json'
         if module == 'WaylandClient':
@@ -113,7 +122,9 @@ def configure(prefix, scanner, archive, build):
     environment = dict(os.environ, LD_LIBRARY_PATH=str(lib), PKG_CONFIG_LIBDIR=os.devnull,
                        PKG_CONFIG_PATH='')
     native = build != 'probe'
-    directory = OUT / ('drag-probe' if build == 'drag-probe' else 'native' if native else 'cross')
+    probe = build in ('drag-probe', 'media-probe')
+    media = build in ('media-probe', 'media')
+    directory = OUT / (build if probe else 'native' if native else 'cross')
     directory.mkdir(exist_ok=True)
     source, toolchain = prepare(archive, directory, native)
     target = directory / 'target'
@@ -143,11 +154,16 @@ def configure(prefix, scanner, archive, build):
             'columnview',
         )
         options = [
-            f'-DSRVROS_ROOT={ROOT}', '-DQT_UNITY_BUILD=' + ('OFF' if build == 'drag-probe' else 'ON'),
+            f'-DSRVROS_ROOT={ROOT}', '-DQT_UNITY_BUILD=' + ('OFF' if probe else 'ON'),
             '-DQT_UNITY_BUILD_BATCH_SIZE=10',
             f'-DXKB_INCLUDE_DIR={WAYLAND}/include',
             f'-DXKB_LIBRARY={WAYLAND}/lib/libxkbcommon.a',
         ]
+        if media:
+            extra = ('png', 'listwidget', 'treewidget', 'tablewidget')
+            disabled = tuple(feature for feature in disabled if feature not in extra)
+            enabled += extra
+            options.append('-DINPUT_libpng=qt')
     # FindThreads tests pthread_cancel, absent from the SDK. The supported
     # pthread operations are part of libsrvros rather than a separate library.
     run('cmake', '--fresh', '-S', source, '-B', target, '-G', 'Ninja', '--toolchain', toolchain,
@@ -168,13 +184,13 @@ def configure(prefix, scanner, archive, build):
     for feature in enabled:
         if f'QT_FEATURE_{feature}:INTERNAL=ON' not in cache:
             raise RuntimeError(f'Qt disabled required feature {feature}')
-    if build == 'drag-probe':
-        compile_drag(target, environment)
+    if probe:
+        compile_probe(target, environment, media)
         return
     if native:
         targets = ['srvros_qtcore']
-        if build == 'widgets':
-            targets.extend(('srvros_hello', 'srvros_editor'))
+        if build in ('widgets', 'media'):
+            targets.extend(('srvros_hello', 'srvros_editor', 'srvros_calculator', 'srvros_clipboard'))
         # The full archive build takes longer than the individual probe timeout.
         subprocess.run(['ninja', '-C', target, '-j2', *targets], check=True, env=environment)
         return
@@ -196,7 +212,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fetch', action='store_true', help='download missing pinned sources')
     parser.add_argument('--qt-prefix', type=Path, default=Path('/usr'))
-    parser.add_argument('--build', choices=('probe', 'core', 'widgets', 'drag-probe'), default='probe',
+    parser.add_argument('--build', choices=('probe', 'core', 'widgets', 'drag-probe', 'media', 'media-probe'), default='probe',
                         help='compile the sample object or build native static libraries')
     parser.add_argument('--scanner', default='wayland-scanner')
     args = parser.parse_args()

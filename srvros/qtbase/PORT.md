@@ -60,16 +60,16 @@ shutdown. The build requires native `ppoll` because eventfd descriptors
 start at 3000, above the 1024-descriptor range of the select fallback.
 
 The [CMake targets](CMakeLists.txt) live in the Qt build tree. Use
-`--build widgets` to build the greeting and editor applications. To
+`--build widgets` to build the greeting, editor, upstream Calculator and clipboard test clients. To
 continue after a core build with the same host tools on PATH, run
-`ninja -C build/qt/native/target -j2 srvros_hello srvros_editor`. With a private Qt
+`ninja -C build/qt/native/target -j2 srvros_hello srvros_editor srvros_calculator srvros_clipboard`. With a private Qt
 prefix export its `lib/x86_64-linux-gnu` in `LD_LIBRARY_PATH` first.
 Rerunning the Python driver re-extracts Qt and configures from scratch.
 
 The target link includes the static Wayland integration and xdg-shell
 plugins via Qt's CMake targets and imports them in the application. The
 port requires Qt clipboard and Wayland data-device support. The SrvrOS
-desktop supplies the pointer and plain-text clipboard. Qt menus use xdg
+desktop supplies the pointer and a multi-format clipboard. Qt menus use xdg
 popups. The editor uses the standard QFileDialog convenience functions.
 The [shared memory patch](shm.patch) unlinks each Wayland temporary file
 immediately after creation, before Qt resizes it. Open descriptors and
@@ -101,6 +101,26 @@ tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
 tools/host-env.sh python3 tools/wayland_smoke.py --qt --editor --windows --kernel build/kernel/srvros.elf
 ```
 
+## Image and item widget builds
+
+`--build media-probe` configures a separate non-unity build under
+`build/qt/media-probe`. It compiles a bundled libpng unit, the PNG
+handler, QListWidget, QTreeWidget, QTableWidget and the editor without
+linking. Use `--build media` to request these features in the full
+native build. The default Widgets build keeps its reduced codec set.
+The expanded build uses Qt Base’s bundled libpng. Retain its license
+from `src/3rdparty/libpng/LICENSE` in redistributed bundles.
+
+The optional Qt Calculator target builds the BSD-licensed button and
+calculator classes directly from `examples/widgets/widgets/calculator`
+with Qt's meta-object compiler and the SrvrOS launcher. Run the paired
+OS test with `tools/host-env.sh python3 tools/wayland_smoke.py --calculator`.
+
+The clipboard client is only staged by the SrvrOS `--clipboard` smoke
+test on a disposable image. Its base Widgets variant receives PNG bytes
+and returns them to GTK for decoding. The media variant checks the pixel
+in Qt as well.
+
 ## Wayland keyboard
 
 The [XKB patch](xkb.patch) lets Qt discover libxkbcommon on the SrvrOS
@@ -109,7 +129,7 @@ the headers and static archive from the [Wayland port](../wayland/PORT.md).
 The driver passes those paths to Qt's FindXKB module and requires
 `QT_FEATURE_xkbcommon` to be enabled. The compiler probe is unchanged.
 
-Qt reads the complete US keymap from the seat descriptor. Its XKB context
+Qt reads the complete two-group keymap from the seat descriptor. Its XKB context
 does not search system include paths or use environment layout names.
 The bridge supplies the modifier masks and Qt translates the evdev codes
 into key events. The port omits Compose and the X11 layout database.
@@ -128,8 +148,8 @@ a file unless the application suppresses confirmation. The Qt editor
 handles that prompt itself.
 
 QFileDialog can also use `setMimeTypeFilters()` and
-`selectMimeTypeFilter()`. The SDK uses case-insensitive extension
-matching for known MIME types and families. The helper reports the
+`selectMimeTypeFilter()`. The paired desktop can inspect file prefixes and fall back to
+case-insensitive extensions for known MIME types and families. The helper reports the
 chosen type through `selectedMimeTypeFilter()`. A subsequent
 `setNameFilters()` replaces the MIME list and supports bracket sets,
 ranges, negation and escaped literals. Unsupported rules and explicit
@@ -146,5 +166,5 @@ The raster profile excludes OpenGL, Vulkan, cursor themes and accessibility.
 Qt warns that disabling accessibility is unsupported. The build selects
 bundled FreeType and HarfBuzz. The bridge passes the bundle root
 and Wayland socket to the client. Qt looks in `Contents/resources` for fonts.
-No Qt application is shipped in the default image. See the paired OS guide
-for the guest protocol coverage.
+The paired OS image includes the Qt editor when both toolkit ports are
+staged. Calculator and the clipboard probes are optional guest fixtures.
