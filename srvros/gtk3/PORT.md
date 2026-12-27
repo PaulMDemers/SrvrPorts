@@ -67,6 +67,23 @@ before extraction, including cached files.
   resource bundles in the libraries. Hello GTK points GSettings at
   its bundled schema directory and uses the memory backend.
 
+## Desktop file selection
+
+The [dialog patch](dialog.patch) connects GtkFileChooserNative and
+gtk_dialog_run on an unshown GtkFileChooserDialog to the SrvrOS SDK.
+The chooser keeps its normal GFile result and affirmative response ID.
+Native requests are deferred until GTK has installed its response handler.
+The desktop call itself is synchronous. GtkFileChooserNative constructs
+the fallback widget only when needed and replays the folder and name.
+Requests without the bridge,
+multiple selections, folder modes, filters, previews, extra widgets and
+GTK-managed overwrite confirmation keep the GTK path. The editor handles
+overwrite confirmation itself.
+
+Run `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --windows --kernel build/kernel/srvros.elf`
+from the matched OS tree to exercise the native chooser through the editor.
+The full GTK fallback browser is outside the guest checks.
+
 ## Guest scope
 
 Launch `run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app` on the

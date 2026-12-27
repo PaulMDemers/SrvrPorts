@@ -1,0 +1,26 @@
+--- a/src/widgets/dialogs/qdialog.cpp
++++ b/src/widgets/dialogs/qdialog.cpp
+@@ -11,6 +11,7 @@
+ #endif
+ #if QT_CONFIG(filedialog)
+ #include "qfiledialog.h"
++#include "qsrvrosfiledialog_p.h"
+ #endif
+
+ #include "qevent.h"
+@@ -85,8 +86,13 @@
+         QDialog *dialog = ncThis->q_func();
+         const int type = themeDialogType(dialog);
+         if (type >= 0) {
+-            m_platformHelper = QGuiApplicationPrivate::platformTheme()
+-                    ->createPlatformDialogHelper(static_cast<QPlatformTheme::DialogType>(type));
++#if QT_CONFIG(filedialog)
++            if (type == QPlatformTheme::FileDialog && qEnvironmentVariableIsSet(SRV_DOCUMENT_DIALOG_ENV))
++                m_platformHelper = new QSrvrOSFileDialogHelper(dialog->parentWidget());
++            else
++#endif
++                m_platformHelper = QGuiApplicationPrivate::platformTheme()
++                        ->createPlatformDialogHelper(static_cast<QPlatformTheme::DialogType>(type));
+             if (m_platformHelper) {
+                 QObject::connect(m_platformHelper, SIGNAL(accept()), dialog, SLOT(accept()));
+                 QObject::connect(m_platformHelper, SIGNAL(reject()), dialog, SLOT(reject()));

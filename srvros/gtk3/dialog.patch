@@ -1,0 +1,369 @@
+--- a/gtk/gtkfilechooserprivate.h
++++ b/gtk/gtkfilechooserprivate.h
+@@ -125,2 +125,5 @@
+
++gboolean _gtk_file_chooser_use_srvros (GtkFileChooser *chooser);
++gint _gtk_file_chooser_run_srvros (GtkFileChooser *chooser);
++
+ G_END_DECLS
+--- a/gtk/gtkdialog.c
++++ b/gtk/gtkdialog.c
+@@ -32,2 +32,4 @@
+ #include "gtkdialogprivate.h"
++#include "gtkfilechooserdialog.h"
++#include "gtkfilechooserprivate.h"
+ #include "gtkheaderbar.h"
+@@ -1364,2 +1366,11 @@
+
++  if (GTK_IS_FILE_CHOOSER_DIALOG (dialog) && !gtk_widget_get_visible (GTK_WIDGET (dialog))
++      && _gtk_file_chooser_use_srvros (GTK_FILE_CHOOSER (dialog)))
++    {
++      gint response = _gtk_file_chooser_run_srvros (GTK_FILE_CHOOSER (dialog));
++      gtk_dialog_response (dialog, response);
++      g_object_unref (dialog);
++      return response;
++    }
++
+   was_modal = gtk_window_get_modal (GTK_WINDOW (dialog));
+--- a/gtk/gtkfilechooserdialog.c
++++ b/gtk/gtkfilechooserdialog.c
+@@ -41,2 +41,3 @@
+ #include <stdarg.h>
++#include <srvros/document_dialog.h>
+
+@@ -215,2 +216,3 @@
+   gboolean response_requested;
++  gboolean desktop_result;
+   gboolean search_setup;
+@@ -248,2 +250,4 @@
+
++static void srvros_chooser_iface_init (GtkFileChooserIface *iface);
++
+ G_DEFINE_TYPE_WITH_CODE (GtkFileChooserDialog, gtk_file_chooser_dialog, GTK_TYPE_DIALOG,
+@@ -251,3 +255,3 @@
+                          G_IMPLEMENT_INTERFACE (GTK_TYPE_FILE_CHOOSER,
+-                                                _gtk_file_chooser_delegate_iface_init))
++                                                srvros_chooser_iface_init))
+
+@@ -325,2 +329,85 @@
+   return NULL;
++}
++
++/* Folder loading in GtkFileChooserWidget is asynchronous. Remember the
++ * requested location even when run() follows the setter immediately. */
++static gboolean
++srvros_set_folder (GtkFileChooser *chooser, GFile *file, GError **error)
++{
++  GtkFileChooserDialogPrivate *priv = GTK_FILE_CHOOSER_DIALOG (chooser)->priv;
++  if (!gtk_file_chooser_set_current_folder_file (GTK_FILE_CHOOSER (priv->widget), file, error))
++    return FALSE;
++  priv->desktop_result = FALSE;
++  g_object_set_data_full (G_OBJECT (chooser), "srvros-folder", g_file_get_path (file), g_free);
++  g_object_set_data (G_OBJECT (chooser), "srvros-file", NULL);
++  return TRUE;
++}
++
++static gboolean
++srvros_select_file (GtkFileChooser *chooser, GFile *file, GError **error)
++{
++  GtkFileChooserDialogPrivate *priv = GTK_FILE_CHOOSER_DIALOG (chooser)->priv;
++  if (!gtk_file_chooser_select_file (GTK_FILE_CHOOSER (priv->widget), file, error))
++    return FALSE;
++  priv->desktop_result = FALSE;
++  g_object_set_data_full (G_OBJECT (chooser), "srvros-file", g_object_ref (file), g_object_unref);
++  return TRUE;
++}
++
++static GSList *
++srvros_get_files (GtkFileChooser *chooser)
++{
++  GtkFileChooserDialogPrivate *priv = GTK_FILE_CHOOSER_DIALOG (chooser)->priv;
++  GFile *file = g_object_get_data (G_OBJECT (chooser), "srvros-file");
++  if (priv->desktop_result)
++    return file ? g_slist_prepend (NULL, g_object_ref (file)) : NULL;
++  return gtk_file_chooser_get_files (GTK_FILE_CHOOSER (priv->widget));
++}
++
++static void
++srvros_chooser_iface_init (GtkFileChooserIface *iface)
++{
++  _gtk_file_chooser_delegate_iface_init (iface);
++  iface->set_current_folder = srvros_set_folder;
++  iface->select_file = srvros_select_file;
++  iface->get_files = srvros_get_files;
++}
++
++gboolean
++_gtk_file_chooser_use_srvros (GtkFileChooser *chooser)
++{
++  GtkFileChooserAction action = gtk_file_chooser_get_action (chooser);
++  return g_getenv (SRV_DOCUMENT_DIALOG_ENV) != NULL
++      && (action == GTK_FILE_CHOOSER_ACTION_OPEN || action == GTK_FILE_CHOOSER_ACTION_SAVE)
++      && !gtk_file_chooser_get_select_multiple (chooser)
++      && !gtk_file_chooser_get_do_overwrite_confirmation (chooser)
++      && !gtk_file_chooser_get_extra_widget (chooser)
++      && !gtk_file_chooser_get_preview_widget (chooser)
++      && !gtk_file_chooser_get_filter (chooser)
++      && get_accept_action_widget (GTK_DIALOG (chooser), FALSE) != NULL;
++}
++
++gint
++_gtk_file_chooser_run_srvros (GtkFileChooser *chooser)
++{
++  GtkFileChooserDialogPrivate *priv = GTK_FILE_CHOOSER_DIALOG (chooser)->priv;
++  gboolean save = gtk_file_chooser_get_action (chooser) == GTK_FILE_CHOOSER_ACTION_SAVE;
++  GFile *initial = g_object_get_data (G_OBJECT (chooser), "srvros-file");
++  const gchar *dir = g_object_get_data (G_OBJECT (chooser), "srvros-folder");
++  gchar *name = save ? gtk_file_chooser_get_current_name (chooser) : NULL;
++  gchar *hint = initial ? g_file_get_path (initial)
++      : g_strconcat (dir ? dir : "/fat/tmp", "/", name ? name : "", NULL);
++  char path[SRV_DOCUMENT_PATH];
++  int result = srv_document_dialog (save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN, hint, path);
++  g_free (hint);
++  g_free (name);
++
++  priv->desktop_result = TRUE;
++  g_object_set_data_full (G_OBJECT (chooser), "srvros-file",
++                          result == 1 ? g_file_new_for_path (path) : NULL, g_object_unref);
++  if (result != 1)
++    return GTK_RESPONSE_CANCEL;
++  priv->response_requested = TRUE;
++  return gtk_dialog_get_response_for_widget (GTK_DIALOG (chooser),
++      get_accept_action_widget (GTK_DIALOG (chooser), FALSE));
+ }
+@@ -576,2 +663,3 @@
+ {
++  GTK_FILE_CHOOSER_DIALOG (widget)->priv->desktop_result = FALSE;
+   GtkFileChooserDialog *dialog = GTK_FILE_CHOOSER_DIALOG (widget);
+--- a/gtk/gtkfilechoosernativeprivate.h
++++ b/gtk/gtkfilechoosernativeprivate.h
+@@ -43,2 +43,3 @@
+
++  GtkFileChooserAction srvros_action;
+   int mode;
+@@ -71,2 +72,4 @@
+
++void _gtk_file_chooser_native_ensure_dialog (GtkFileChooserNative *self);
++
+ G_END_DECLS
+--- a/gtk/gtkfilechooserutils.c
++++ b/gtk/gtkfilechooserutils.c
+@@ -22,2 +22,3 @@
+ #include "gtkfilechooser.h"
++#include "gtkfilechoosernativeprivate.h"
+ #include "gtkfilesystem.h"
+@@ -217,2 +218,5 @@
+ {
++  /* Only delegated operations need the full fallback widget. */
++  if (GTK_IS_FILE_CHOOSER_NATIVE (receiver))
++    _gtk_file_chooser_native_ensure_dialog (GTK_FILE_CHOOSER_NATIVE (receiver));
+   return g_object_get_qdata (G_OBJECT (receiver),
+--- a/gtk/gtkfilechoosernative.c
++++ b/gtk/gtkfilechoosernative.c
+@@ -20,2 +20,3 @@
+ #include "config.h"
++#include <srvros/document_dialog.h>
+
+@@ -215,2 +216,3 @@
+   MODE_PORTAL,
++  MODE_SRVROS,
+ };
+@@ -380,2 +382,3 @@
+
++  _gtk_file_chooser_native_ensure_dialog (self);
+   gtk_file_chooser_add_choice (GTK_FILE_CHOOSER (self->dialog),
+@@ -459,2 +462,14 @@
+
++  if (!self->dialog && prop_id >= GTK_FILE_CHOOSER_PROP_FIRST)
++    {
++      if (prop_id == GTK_FILE_CHOOSER_PROP_ACTION)
++        {
++          self->srvros_action = g_value_get_enum (value);
++          return;
++        }
++      if (g_param_value_defaults (pspec, value))
++        return;
++      _gtk_file_chooser_native_ensure_dialog (self);
++    }
++
+   switch (prop_id)
+@@ -489,2 +504,11 @@
+
++  if (!self->dialog && prop_id >= GTK_FILE_CHOOSER_PROP_FIRST)
++    {
++      if (prop_id == GTK_FILE_CHOOSER_PROP_ACTION)
++        g_value_set_enum (value, self->srvros_action);
++      else
++        g_param_value_set_default (pspec, value);
++      return;
++    }
++
+   switch (prop_id)
+@@ -521,3 +545,4 @@
+   g_clear_pointer (&self->cancel_label, g_free);
+-  gtk_widget_destroy (self->dialog);
++  if (self->dialog)
++    gtk_widget_destroy (self->dialog);
+
+@@ -540,5 +565,13 @@
+ {
+-  /* We always create a File chooser dialog and delegate all properties to it.
+-   * This way we can reuse that store, plus we always have a dialog we can use
+-   * in case something makes the native one not work (like the custom widgets) */
++  if (!g_getenv (SRV_DOCUMENT_DIALOG_ENV))
++    _gtk_file_chooser_native_ensure_dialog (self);
++}
++
++/* Avoid starting the sidebar, recent manager and volume probes just to
++ * remember a filename. Replay requests when an option needs the delegate. */
++void
++_gtk_file_chooser_native_ensure_dialog (GtkFileChooserNative *self)
++{
++  if (self->dialog)
++    return;
+   self->dialog = g_object_new (GTK_TYPE_FILE_CHOOSER_DIALOG, NULL);
+@@ -564,2 +597,9 @@
+   g_object_set_qdata (G_OBJECT (self), GTK_FILE_CHOOSER_DELEGATE_QUARK, self->dialog);
++  gtk_file_chooser_set_action (GTK_FILE_CHOOSER (self->dialog), self->srvros_action);
++  if (self->current_folder)
++    gtk_file_chooser_set_current_folder_file (GTK_FILE_CHOOSER (self->dialog), self->current_folder, NULL);
++  if (self->current_file)
++    gtk_file_chooser_select_file (GTK_FILE_CHOOSER (self->dialog), self->current_file, NULL);
++  else if (self->current_name)
++    gtk_file_chooser_set_current_name (GTK_FILE_CHOOSER (self->dialog), self->current_name);
+ }
+@@ -680,4 +720,6 @@
+
+-  res = gtk_file_chooser_set_current_folder_file (GTK_FILE_CHOOSER (self->dialog),
+-                                                  file, error);
++  if (!g_file_is_native (file))
++    _gtk_file_chooser_native_ensure_dialog (self);
++  res = !self->dialog ||
++        gtk_file_chooser_set_current_folder_file (GTK_FILE_CHOOSER (self->dialog), file, error);
+
+@@ -702,4 +744,6 @@
+
+-  res = gtk_file_chooser_select_file (GTK_FILE_CHOOSER (self->dialog),
+-                                      file, error);
++  if (!g_file_is_native (file))
++    _gtk_file_chooser_native_ensure_dialog (self);
++  res = !self->dialog ||
++        gtk_file_chooser_select_file (GTK_FILE_CHOOSER (self->dialog), file, error);
+
+@@ -722,3 +766,4 @@
+
+-  gtk_file_chooser_set_current_name (GTK_FILE_CHOOSER (self->dialog), name);
++  if (self->dialog)
++    gtk_file_chooser_set_current_name (GTK_FILE_CHOOSER (self->dialog), name);
+
+@@ -730,2 +775,41 @@
+
++static GFile *
++srvros_get_folder (GtkFileChooser *chooser)
++{
++  GtkFileChooserNative *self = GTK_FILE_CHOOSER_NATIVE (chooser);
++  if (self->dialog)
++    return gtk_file_chooser_get_current_folder_file (GTK_FILE_CHOOSER (self->dialog));
++  if (self->current_file)
++    return g_file_get_parent (self->current_file);
++  return self->current_folder ? g_object_ref (self->current_folder) : NULL;
++}
++
++static gchar *
++srvros_get_name (GtkFileChooser *chooser)
++{
++  GtkFileChooserNative *self = GTK_FILE_CHOOSER_NATIVE (chooser);
++  if (self->dialog)
++    return gtk_file_chooser_get_current_name (GTK_FILE_CHOOSER (self->dialog));
++  return g_strdup (self->current_name ? self->current_name : "");
++}
++
++static void
++srvros_unselect_all (GtkFileChooser *chooser)
++{
++  GtkFileChooserNative *self = GTK_FILE_CHOOSER_NATIVE (chooser);
++  if (self->dialog)
++    gtk_file_chooser_unselect_all (GTK_FILE_CHOOSER (self->dialog));
++  g_clear_object (&self->current_file);
++}
++
++static void
++srvros_unselect_file (GtkFileChooser *chooser, GFile *file)
++{
++  GtkFileChooserNative *self = GTK_FILE_CHOOSER_NATIVE (chooser);
++  if (self->dialog)
++    gtk_file_chooser_unselect_file (GTK_FILE_CHOOSER (self->dialog), file);
++  if (self->current_file && g_file_equal (file, self->current_file))
++    g_clear_object (&self->current_file);
++}
++
+ static GSList *
+@@ -734,2 +818,5 @@
+   GtkFileChooserNative *self = GTK_FILE_CHOOSER_NATIVE (chooser);
++
++  if (!self->dialog)
++    return self->current_file ? g_slist_prepend (NULL, g_object_ref (self->current_file)) : NULL;
+
+@@ -748,2 +835,34 @@
+
++/* Defer until GtkNativeDialog has installed the response handler and
++ * marked itself visible. Retain the selected GFile for the regular getters. */
++static gboolean
++srvros_present (gpointer data)
++{
++  GtkFileChooserNative *self = data;
++  gboolean save = self->srvros_action == GTK_FILE_CHOOSER_ACTION_SAVE;
++  gchar *dir = self->current_folder ? g_file_get_path (self->current_folder) : NULL;
++  gchar *hint = self->current_file ? g_file_get_path (self->current_file)
++      : g_strconcat (dir ? dir : "/fat/tmp", "/", save ? self->current_name : NULL, NULL);
++  char path[SRV_DOCUMENT_PATH];
++  int result;
++
++  self->mode_data = NULL;
++  result = srv_document_dialog (save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN, hint, path);
++  g_free (hint);
++  g_free (dir);
++  g_clear_object (&self->current_file);
++  if (result == 1)
++    {
++      self->current_file = g_file_new_for_path (path);
++      g_clear_object (&self->current_folder);
++      self->current_folder = g_file_get_parent (self->current_file);
++      g_clear_pointer (&self->current_name, g_free);
++      if (save)
++        self->current_name = g_file_get_basename (self->current_file);
++    }
++  _gtk_native_dialog_emit_response (GTK_NATIVE_DIALOG (self),
++                                    result == 1 ? GTK_RESPONSE_ACCEPT : GTK_RESPONSE_CANCEL);
++  return G_SOURCE_REMOVE;
++}
++
+ static void
+@@ -754,2 +873,12 @@
+   self->mode = MODE_FALLBACK;
++
++  if (!self->dialog && (self->srvros_action == GTK_FILE_CHOOSER_ACTION_OPEN ||
++                        self->srvros_action == GTK_FILE_CHOOSER_ACTION_SAVE))
++    {
++      self->mode = MODE_SRVROS;
++      self->mode_data = GUINT_TO_POINTER (g_idle_add_full (G_PRIORITY_DEFAULT_IDLE,
++          srvros_present, g_object_ref (self), g_object_unref));
++      return;
++    }
++  _gtk_file_chooser_native_ensure_dialog (self);
+
+@@ -782,2 +911,7 @@
+     {
++    case MODE_SRVROS:
++      if (self->mode_data)
++        g_source_remove (GPOINTER_TO_UINT (self->mode_data));
++      self->mode_data = NULL;
++      break;
+     case MODE_FALLBACK:
+@@ -854,2 +988,6 @@
+   iface->set_current_folder = gtk_file_chooser_native_set_current_folder;
++  iface->get_current_folder = srvros_get_folder;
++  iface->get_current_name = srvros_get_name;
++  iface->unselect_all = srvros_unselect_all;
++  iface->unselect_file = srvros_unselect_file;
+   iface->get_files = gtk_file_chooser_native_get_files;
