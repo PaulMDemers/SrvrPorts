@@ -1,0 +1,19 @@
+--- a/src/plugins/platforms/wayland/qwaylandshmbackingstore.cpp
++++ b/src/plugins/platforms/wayland/qwaylandshmbackingstore.cpp
+@@ -71,6 +71,16 @@
+             std::make_unique<QTemporaryFile>(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
+                                        QLatin1String("/wayland-shm-XXXXXX"));
+         opened = tmpFile->open();
++        // SrvrOS keeps unlinked files alive through open descriptors and
++        // mappings. Unlink before growing the pool so closing the temporary
++        // file never writes a full frame to the runtime volume.
++        if (opened) {
++            if (::unlink(QFile::encodeName(tmpFile->fileName()).constData()) != 0) {
++                qErrnoWarning("QWaylandShmBuffer: unlink failed");
++                return;
++            }
++            tmpFile->setAutoRemove(false);
++        }
+         filePointer = std::move(tmpFile);
+     } else {
+         auto file = std::make_unique<QFile>();

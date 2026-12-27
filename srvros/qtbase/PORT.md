@@ -70,7 +70,11 @@ The target link includes the static Wayland integration and xdg-shell
 plugins via Qt's CMake targets and imports them in the application. The
 port requires Qt clipboard and Wayland data-device support. The SrvrOS
 desktop supplies the pointer and plain-text clipboard. Qt menus use xdg
-popups and QInputDialog supplies typed paths without QFileDialog.
+popups and the editor browses folders with Qt widgets without QFileDialog.
+The [shared memory patch](shm.patch) unlinks each Wayland temporary file
+immediately after creation, before Qt resizes it. Open descriptors and
+mappings retain the pixels in memory. This avoids writing a full-size
+backing store to the runtime volume when Qt closes the file.
 Native builds require Qt's draganddrop feature. The [clipboard patch](editor.patch)
 retries short writes on pipes. The [drag patch](drag.patch) gives editable
 text a copy default and prevents a refused drop from confirming a move.
@@ -94,7 +98,7 @@ to exercise the application on a disposable desktop.
 
 ```sh
 tools/host-env.sh python3 ports/srvros/wayland/fonts.py --fetch
-tools/host-env.sh python3 tools/wayland_smoke.py --qt --editor
+tools/host-env.sh python3 tools/wayland_smoke.py --qt --editor --windows --kernel build/kernel/srvros.elf
 ```
 
 ## Wayland keyboard
