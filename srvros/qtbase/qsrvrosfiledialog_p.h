@@ -4,7 +4,7 @@
 #include <QtCore/qtimer.h>
 #include <QtWidgets/qmessagebox.h>
 #include <qpa/qplatformdialoghelper.h>
-#include <srvros/document_dialog.h>
+#include <srvros/document_selection.h>
 
 QT_BEGIN_NAMESPACE
 
@@ -16,6 +16,8 @@ class QSrvrOSFileDialogHelper final : public QPlatformFileDialogHelper
     QUrl folder;
     QList<QUrl> files;
     QString filter;
+    srv_document_request request{};
+    QStringList names;
     bool pending = false;
 
 public:
@@ -36,14 +38,49 @@ public:
     bool show(Qt::WindowFlags, Qt::WindowModality, QWindow *) override
     {
         const auto &o = options();
+        const bool save = o->acceptMode() == QFileDialogOptions::AcceptSave;
+        const bool directoryMode = o->fileMode() == QFileDialogOptions::Directory
+                                   || o->fileMode() == QFileDialogOptions::DirectoryOnly;
+        const bool multiple = o->fileMode() == QFileDialogOptions::ExistingFiles;
         if (o->testOption(QFileDialogOptions::DontUseNativeDialog)
-            || (o->fileMode() != QFileDialogOptions::ExistingFile
-                && o->fileMode() != QFileDialogOptions::AnyFile)
+            || (save && (directoryMode || multiple))
             || (!folder.isEmpty() && !folder.isLocalFile())
-            || !o->mimeTypeFilters().isEmpty() || o->nameFilters().size() > 1
-            || (!selectedNameFilter().isEmpty()
-                && !cleanFilterList(selectedNameFilter()).contains(QStringLiteral("*"))))
+            || (!files.isEmpty() && !files.first().isLocalFile())
+            || !o->mimeTypeFilters().isEmpty())
             return false;
+
+        request = {};
+        request.version = 2;
+        request.mode = directoryMode ? SRV_DOCUMENT_FOLDER : multiple ? SRV_DOCUMENT_OPEN_MANY
+                     : save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN;
+        names = o->nameFilters();
+        if (!directoryMode && !(names.size() == 1 && cleanFilterList(names.first()) == QStringList{QStringLiteral("*")})) {
+            if (names.size() > SRV_DOCUMENT_FILTERS)
+                return false;
+            for (const QString &name : std::as_const(names)) {
+                auto &group = request.filter[request.filters];
+                const QByteArray label = name.toUtf8();
+                if (label.isEmpty() || size_t(label.size()) >= sizeof(group.label))
+                    return false;
+                qstrcpy(group.label, label.constData());
+                const auto patterns = cleanFilterList(name);
+                if (patterns.isEmpty())
+                    return false;
+                for (const QString &pattern : patterns)
+                    if (srv_document_pattern(&group, pattern.toUtf8().constData()))
+                        return false;
+                if (name == selectedNameFilter())
+                    request.selected = request.filters;
+                ++request.filters;
+            }
+        }
+        QString hint = files.value(0).toLocalFile();
+        if (hint.isEmpty() && folder.isLocalFile())
+            hint = QDir::cleanPath(folder.toLocalFile()) + QLatin1Char('/');
+        const QByteArray path = hint.toUtf8();
+        if (size_t(path.size()) >= sizeof(request.path))
+            return false;
+        qstrcpy(request.path, path.constData());
         // open() returns before showing the picker. QDialog::exec() instead
         // consumes the same request immediately, before the timer fires.
         pending = true;
@@ -59,18 +96,13 @@ public:
             return;
         pending = false;
         const bool save = options()->acceptMode() == QFileDialogOptions::AcceptSave;
-        QString hint = files.value(0).toLocalFile();
-        if (hint.isEmpty() && folder.isLocalFile())
-            hint = QDir::cleanPath(folder.toLocalFile()) + QLatin1Char('/');
         files.clear();
-        char path[SRV_DOCUMENT_PATH];
-        if (srv_document_dialog(save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN,
-                                hint.toUtf8().constData(), path) != 1) {
+        srv_document_result result;
+        if (srv_document_select(&request, &result) <= 0) {
             emit reject();
             return;
         }
-
-        QString selected = QString::fromUtf8(path);
+        QString selected = QString::fromUtf8(result.paths[0]);
         const QString suffix = options()->defaultSuffix();
         if (save && !suffix.isEmpty() && !QFileInfo(selected).fileName().contains(QLatin1Char('.')))
             selected += QLatin1Char('.') + suffix;
@@ -87,8 +119,18 @@ public:
                 return;
             }
         }
-        folder = QUrl::fromLocalFile(QFileInfo(selected).absolutePath());
+        folder = QUrl::fromLocalFile(request.mode == SRV_DOCUMENT_FOLDER ? selected
+                                                                        : QFileInfo(selected).absolutePath());
         files = {QUrl::fromLocalFile(selected)};
+        for (int i = 1; i < result.count; ++i)
+            files.append(QUrl::fromLocalFile(QString::fromUtf8(result.paths[i])));
+        if (request.filters && filter != names.at(result.selected)) {
+            filter = names.at(result.selected);
+            QPointer<QSrvrOSFileDialogHelper> guard(this);
+            emit filterSelected(filter);
+            if (!guard)
+                return;
+        }
         emit accept();
     }
 };

@@ -75,10 +75,12 @@ The chooser keeps its normal GFile result and affirmative response ID.
 Native requests are deferred until GTK has installed its response handler.
 The desktop call itself is synchronous. GtkFileChooserNative constructs
 the fallback widget only when needed and replays the folder and name.
-Requests without the bridge,
-multiple selections, folder modes, filters, previews, extra widgets and
-GTK-managed overwrite confirmation keep the GTK path. The editor handles
-overwrite confirmation itself.
+The matched SDK supports Open with multiple local files, Select Folder
+for one existing directory, and named GtkFileFilter pattern groups.
+The chooser returns GFiles in listing order and retains the selected
+filter. MIME or custom rules, previews, extra widgets, GTK-managed
+overwrite confirmation and requests without the bridge keep the GTK
+path. The editor handles overwrite confirmation itself.
 
 Run `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --windows --kernel build/kernel/srvros.elf`
 from the matched OS tree to exercise the native chooser through the editor.
