@@ -131,8 +131,21 @@ and SDK with `SRV_PATH_LUTIME` for `utimensat(AT_SYMLINK_NOFOLLOW)` and
 `SRV_NET_TTL_LISTEN_NEW` for independent POSIX listeners. The SDK retains
 wildcard bind addresses when reporting unconnected IPv4 endpoints.
 Run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite platform --timeout 240"`
-from SrvrOS to check link timestamps and IPv4 bind behavior. The root
-guest skips the non-root access test and lacks IPv6.
+from SrvrOS to check link timestamps and IPv4 bind behavior. The M62.2
+guest skipped the non-root access test and lacked IPv6.
+
+M62.3 uses the matched SrvrOS IPv6 SDK and kernel. The bundled libuv
+[platform adapter](linux/runtime/platform.c) reports IPv4 and IPv6 on
+`eth0` and `lo`, using `SYS_NET_IPV6` to retrieve the link-local and
+loopback addresses. The port uses the SDK socket paths for TCP and UDP.
+Routed IPv6 and DNS AAAA queries remain outside this profile.
+
+From SrvrOS, run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite all --timeout 240"`
+and `python3 tools/node_ipv6.py --kvm`. The audit ISO requests clean exFAT
+admission for a disposable disk. A guest launcher drops to UID and GID
+1001 before executing Node for the identity probe and upstream access
+test. The isolated process retains filesystem permissions and restrictions
+on networking. The network cases run separately as root.
 
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
 auxiliary threads per process. The [worker test](linux/runtime/apps/workers.js)

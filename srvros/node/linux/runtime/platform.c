@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <srvros/sys.h>
+#include <srvros/ipv6.h>
 #include <srvros/path_limits.h>
 #include <string.h>
 #include <stdlib.h>
@@ -98,24 +99,40 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
   if (!status.initialized || !status.local_ip)
     return 0;
 
-  /* The SDK exposes one IPv4 link. uv_free_interface_addresses frees
-   * the result in one call, so store the name after the record. */
-  item = uv__calloc(1, sizeof(*item) + IF_NAMESIZE);
+  /* Keep names in the same allocation as the interface array. */
+  item = uv__calloc(4, sizeof(*item) + IF_NAMESIZE);
   if (!item)
     return UV_ENOMEM;
-  item->name = if_indextoname(1, (char*) (item + 1));
-  if (!item->name) {
-    uv__free(item);
-    return UV_ENODEV;
+  for (int i = 0; i < 4; i++) {
+    item[i].name = if_indextoname(i < 2 ? 1 : 2,
+                                  (char*) (item + 4) + i * IF_NAMESIZE);
+    if (!item[i].name) {
+      uv__free(item);
+      return UV_ENODEV;
+    }
+    item[i].is_internal = i >= 2;
+    if (i < 2)
+      memcpy(item[i].phys_addr, status.local_mac, sizeof(item[i].phys_addr));
+    if (i % 2 == 0) {
+      item[i].address.address4.sin_family = AF_INET;
+      item[i].address.address4.sin_addr.s_addr = htonl(i ? INADDR_LOOPBACK : status.local_ip);
+      item[i].netmask.netmask4.sin_family = AF_INET;
+      item[i].netmask.netmask4.sin_addr.s_addr = htonl(i ? 0xff000000u : 0xffffff00u);
+    } else {
+      struct sockaddr_in6* addr = &item[i].address.address6;
+      addr->sin6_family = AF_INET6;
+      addr->sin6_scope_id = i == 1 ? 1 : 0;
+      if (srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS,
+                       i == 1 ? SRV_IP6_LINK : SRV_IP6_LOOP, (long) &addr->sin6_addr) < 0) {
+        uv__free(item);
+        return UV_EIO;
+      }
+      item[i].netmask.netmask6.sin6_family = AF_INET6;
+      memset(&item[i].netmask.netmask6.sin6_addr, 0xff, i == 1 ? 8 : 16);
+    }
   }
-  memcpy(item->phys_addr, status.local_mac, sizeof(item->phys_addr));
-  item->address.address4.sin_family = AF_INET;
-  item->address.address4.sin_addr.s_addr = htonl(status.local_ip);
-  item->netmask.netmask4.sin_family = AF_INET;
-  /* Match the fixed ipv4_link_mask in kernel/src/net.c. */
-  item->netmask.netmask4.sin_addr.s_addr = htonl(0xffffff00u);
   *addresses = item;
-  *count = 1;
+  *count = 4;
   return 0;
 }
 
