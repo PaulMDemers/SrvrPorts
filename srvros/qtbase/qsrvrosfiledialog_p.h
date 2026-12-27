@@ -15,9 +15,9 @@ class QSrvrOSFileDialogHelper final : public QPlatformFileDialogHelper
     QPointer<QWidget> owner;
     QUrl folder;
     QList<QUrl> files;
-    QString filter;
+    QString filter, mimeFilter;
     srv_document_request request{};
-    QStringList names;
+    QStringList names, types;
     bool pending = false;
 
 public:
@@ -29,10 +29,25 @@ public:
     void selectFile(const QUrl &file) override { files = {file}; }
     QList<QUrl> selectedFiles() const override { return files; }
     void setFilter() override {}
-    void selectNameFilter(const QString &value) override { filter = value; }
+    void selectNameFilter(const QString &value) override
+    {
+        filter = value;
+        mimeFilter = options()->mimeTypeFilters().value(options()->nameFilters().indexOf(value));
+    }
     QString selectedNameFilter() const override
     {
-        return filter.isEmpty() ? options()->nameFilters().value(0) : filter;
+        const auto labels = options()->nameFilters();
+        return labels.contains(filter) ? filter : labels.value(0);
+    }
+    void selectMimeTypeFilter(const QString &value) override
+    {
+        mimeFilter = value;
+        filter = options()->nameFilters().value(options()->mimeTypeFilters().indexOf(value));
+    }
+    QString selectedMimeTypeFilter() const override
+    {
+        const auto filters = options()->mimeTypeFilters();
+        return filters.contains(mimeFilter) ? mimeFilter : filters.value(0);
     }
 
     bool show(Qt::WindowFlags, Qt::WindowModality, QWindow *) override
@@ -45,8 +60,7 @@ public:
         if (o->testOption(QFileDialogOptions::DontUseNativeDialog)
             || (save && (directoryMode || multiple))
             || (!folder.isEmpty() && !folder.isLocalFile())
-            || (!files.isEmpty() && !files.first().isLocalFile())
-            || !o->mimeTypeFilters().isEmpty())
+            || (!files.isEmpty() && !files.first().isLocalFile()))
             return false;
 
         request = {};
@@ -54,7 +68,26 @@ public:
         request.mode = directoryMode ? SRV_DOCUMENT_FOLDER : multiple ? SRV_DOCUMENT_OPEN_MANY
                      : save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN;
         names = o->nameFilters();
-        if (!directoryMode && !(names.size() == 1 && cleanFilterList(names.first()) == QStringList{QStringLiteral("*")})) {
+        types = o->mimeTypeFilters();
+        if (!directoryMode && !types.isEmpty()) {
+            if (types.size() > SRV_DOCUMENT_FILTERS)
+                return false;
+            // Qt may omit entries with no installed MIME description.
+            // Keep one label per type even in a minimal desktop image.
+            if (names.size() != types.size())
+                names = types;
+            for (const QString &type : std::as_const(types)) {
+                auto &group = request.filter[request.filters];
+                const QByteArray label = type.toUtf8();
+                if (size_t(label.size()) >= sizeof(group.label)
+                    || srv_document_mime(&group, label.constData()))
+                    return false;
+                qstrcpy(group.label, label.constData());
+                if (type == selectedMimeTypeFilter())
+                    request.selected = request.filters;
+                ++request.filters;
+            }
+        } else if (!directoryMode && !(names.size() == 1 && cleanFilterList(names.first()) == QStringList{QStringLiteral("*")})) {
             if (names.size() > SRV_DOCUMENT_FILTERS)
                 return false;
             for (const QString &name : std::as_const(names)) {
@@ -63,7 +96,12 @@ public:
                 if (label.isEmpty() || size_t(label.size()) >= sizeof(group.label))
                     return false;
                 qstrcpy(group.label, label.constData());
-                const auto patterns = cleanFilterList(name);
+                // Qt's built-in parser limits the text inside parentheses
+                // to ASCII and does not recognize escaped metacharacters.
+                const auto open = name.lastIndexOf(QLatin1Char('('));
+                const auto patterns = open >= 0 && name.endsWith(QLatin1Char(')'))
+                    ? name.mid(open + 1, name.size() - open - 2).split(QLatin1Char(' '), Qt::SkipEmptyParts)
+                    : cleanFilterList(name);
                 if (patterns.isEmpty())
                     return false;
                 for (const QString &pattern : patterns)
@@ -124,6 +162,8 @@ public:
         files = {QUrl::fromLocalFile(selected)};
         for (int i = 1; i < result.count; ++i)
             files.append(QUrl::fromLocalFile(QString::fromUtf8(result.paths[i])));
+        if (request.filters)
+            mimeFilter = types.value(result.selected);
         if (request.filters && filter != names.at(result.selected)) {
             filter = names.at(result.selected);
             QPointer<QSrvrOSFileDialogHelper> guard(this);

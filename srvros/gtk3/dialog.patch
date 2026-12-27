@@ -48,7 +48,7 @@
 -                                                _gtk_file_chooser_delegate_iface_init))
 +                                                srvros_chooser_iface_init))
 
-@@ -325,2 +330,141 @@
+@@ -325,2 +330,142 @@
    return NULL;
 +}
 +
@@ -126,7 +126,8 @@
 +      if (g_strlcpy (group->label, name, sizeof group->label) >= sizeof group->label)
 +        return FALSE;
 +      for (int i = 0; patterns[i]; ++i)
-+        if (srv_document_pattern (group, patterns[i]))
++        if (strchr (patterns[i], '/') ? srv_document_mime (group, patterns[i])
++                                      : srv_document_pattern (group, patterns[i]))
 +          return FALSE;
 +      if (filter == active)
 +        request->selected = request->filters;
@@ -190,7 +191,7 @@
 +  return gtk_dialog_get_response_for_widget (GTK_DIALOG (chooser),
 +      get_accept_action_widget (GTK_DIALOG (chooser), FALSE));
  }
-@@ -576,2 +720,3 @@
+@@ -576,2 +721,3 @@
  {
 +  GTK_FILE_CHOOSER_DIALOG (widget)->priv->desktop_result = FALSE;
    GtkFileChooserDialog *dialog = GTK_FILE_CHOOSER_DIALOG (widget);
@@ -547,3 +548,30 @@
 +  iface->unselect_all = srvros_unselect_all;
 +  iface->unselect_file = srvros_unselect_file;
    iface->get_files = gtk_file_chooser_native_get_files;
+--- a/gtk/gtkfilefilter.c
++++ b/gtk/gtkfilefilter.c
+@@ -689 +688,0 @@
+-	case FILTER_RULE_MIME_TYPE:
+@@ -692,2 +691,15 @@
+-	  break;
+-	case FILTER_RULE_PATTERN:
++        case FILTER_RULE_MIME_TYPE:
++          /* Only MIME rules can contain a slash in a desktop filter. */
++          if (!strchr (rule->u.mime_type, '/'))
++            {
++              g_ptr_array_free (array, TRUE);
++              return NULL;
++            }
++          g_ptr_array_add (array, g_strdup (rule->u.mime_type));
++          break;
++        case FILTER_RULE_PATTERN:
++          if (strchr (rule->u.pattern, '/'))
++            {
++              g_ptr_array_free (array, TRUE);
++              return NULL;
++            }
+@@ -695,2 +707,2 @@
+-	  break;
+-	case FILTER_RULE_PIXBUF_FORMATS:
++          break;
++        case FILTER_RULE_PIXBUF_FORMATS:
