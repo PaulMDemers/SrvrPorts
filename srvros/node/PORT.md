@@ -124,6 +124,16 @@ descriptor range require no Node-specific changes. From the parent checkout
 run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite scheduling --timeout 240"`
 and repeat with `--suite parallel` and `--cat build/userspace/cat.elf` after
 building the guest cat utility. The upstream tests and source pin are unchanged.
+
+M62.2 enables the bundled libuv Unix `lutime` implementation in the
+[target patch](linux/runtime/runtime.patch). It requires a matched kernel
+and SDK with `SRV_PATH_LUTIME` for `utimensat(AT_SYMLINK_NOFOLLOW)` and
+`SRV_NET_TTL_LISTEN_NEW` for independent POSIX listeners. The SDK retains
+wildcard bind addresses when reporting unconnected IPv4 endpoints.
+Run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite platform --timeout 240"`
+from SrvrOS to check link timestamps and IPv4 bind behavior. The root
+guest skips the non-root access test and lacks IPv6.
+
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
 auxiliary threads per process. The [worker test](linux/runtime/apps/workers.js)
 keeps four JavaScript workers alive together while using asynchronous
