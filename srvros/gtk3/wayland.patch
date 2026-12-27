@@ -1,0 +1,19 @@
+--- a/cursor/wayland-cursor.c
++++ b/cursor/wayland-cursor.c
+@@ -394 +394,6 @@
+-	theme->pool = shm_pool_create(shm, size * size * 4);
++	/* SrvrOS has no external theme directory. Size the pool once for
++	 * all built-in names, including aliases sharing the same pixels. */
++	int bytes = 0;
++	for (size_t i = 0; i < ARRAY_LENGTH(cursor_metadata); ++i)
++		bytes += cursor_metadata[i].width * cursor_metadata[i].height * sizeof(uint32_t);
++	theme->pool = shm_pool_create(shm, bytes);
+@@ -398,7 +403 @@
+-	xcursor_load_theme(name, size, load_callback, theme);
+-
+-	if (theme->cursor_count == 0)
+-		xcursor_load_theme(NULL, size, load_callback, theme);
+-
+-	if (theme->cursor_count == 0)
+-		load_fallback_theme(theme);
++	load_fallback_theme(theme);

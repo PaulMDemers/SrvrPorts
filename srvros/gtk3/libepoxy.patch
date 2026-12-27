@@ -1,0 +1,10 @@
+--- a/src/dispatch_common.c
++++ b/src/dispatch_common.c
+@@ -167 +166,0 @@
+-#include <err.h>
+@@ -310 +309,4 @@
+-            flags |= RTLD_NOLOAD;
++        {
++            pthread_mutex_unlock(&api.mutex);
++            return false;
++        }

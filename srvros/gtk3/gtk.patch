@@ -1,0 +1,154 @@
+--- a/gdk/wayland/gdkdisplay-wayland.c
++++ b/gdk/wayland/gdkdisplay-wayland.c
+@@ -1135 +1135,2 @@
+-  display->xkb_context = xkb_context_new (0);
++  display->xkb_context = xkb_context_new (XKB_CONTEXT_NO_DEFAULT_INCLUDES |
++                             XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+@@ -1303,47 +1304,18 @@
+-  static gboolean force_shm_open = FALSE;
+-  int ret = -1;
+-
+-#if !defined (__NR_memfd_create)
+-  force_shm_open = TRUE;
+-#endif
+-
+-  do
+-    {
+-#if defined (__NR_memfd_create)
+-      if (!force_shm_open)
+-        {
+-          ret = syscall (__NR_memfd_create, "gdk-wayland", MFD_CLOEXEC);
+-
+-          /* fall back to shm_open until debian stops shipping 3.16 kernel
+-           * See bug 766341
+-           */
+-          if (ret < 0 && errno == ENOSYS)
+-            force_shm_open = TRUE;
+-        }
+-#endif
+-
+-      if (force_shm_open)
+-        {
+-#if defined (__FreeBSD__)
+-          ret = shm_open (SHM_ANON, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+-#else
+-          char name[NAME_MAX - 1] = "";
+-
+-          sprintf (name, "/gdk-wayland-%x", g_random_int ());
+-
+-          ret = shm_open (name, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+-
+-          if (ret >= 0)
+-            shm_unlink (name);
+-          else if (errno == EEXIST)
+-            continue;
+-#endif
+-        }
+-    }
+-  while (ret < 0 && errno == EINTR);
+-
+-  if (ret < 0)
+-    g_critical (G_STRLOC ": creating shared memory file (using %s) failed: %m",
+-                force_shm_open? "shm_open" : "memfd_create");
+-
+-  return ret;
++  const char *runtime = g_getenv ("XDG_RUNTIME_DIR");
++  if (!runtime || !g_path_is_absolute (runtime))
++    {
++      errno = EINVAL;
++      return -1;
++    }
++
++  gchar *path = g_build_filename (runtime, "gdk-wayland-XXXXXX", NULL);
++  int fd = g_mkstemp_full (path, O_RDWR | O_CLOEXEC, 0600);
++  if (fd >= 0 && unlink (path) != 0)
++    {
++      int saved = errno;
++      close (fd);
++      errno = saved;
++      fd = -1;
++    }
++  g_free (path);
++  return fd;
+--- a/gdk/wayland/gdkdevice-wayland.c
++++ b/gdk/wayland/gdkdevice-wayland.c
+@@ -47,0 +48,9 @@
++#else
++/* The Wayland wire protocol uses evdev button codes on every host. */
++#define BTN_LEFT 0x110
++#define BTN_RIGHT 0x111
++#define BTN_MIDDLE 0x112
++#define BTN_FORWARD 0x115
++#define BTN_BACK 0x116
++#define BTN_STYLUS 0x14b
++#define BTN_STYLUS2 0x14c
+--- a/gdk/wayland/wm-button-layout-translation.c
++++ b/gdk/wayland/wm-button-layout-translation.c
+@@ -26,0 +27,15 @@
++/* Keep empty fields, including an empty left button group. */
++static char *
++next_group (char **remaining, char separator)
++{
++  char *group = *remaining;
++  if (group)
++    {
++      char *end = strchr (group, separator);
++      if (end)
++        *end++ = '\0';
++      *remaining = end;
++    }
++  return group;
++}
++
+@@ -36 +51 @@
+-  while ((button = strsep (&strp, ",")))
++  while ((button = next_group (&strp, ',')))
+@@ -72 +87 @@
+-  left_buttons = strsep (&strp, ":");
++  left_buttons = next_group (&strp, ':');
+--- a/gdk/wayland/gdkkeys-wayland.c
++++ b/gdk/wayland/gdkkeys-wayland.c
+@@ -536,0 +537,2 @@
++#include "us-keymap.h"
++
+@@ -542 +543,0 @@
+-  struct xkb_rule_names names;
+@@ -546 +547,2 @@
+-  context = xkb_context_new (0);
++  context = xkb_context_new (XKB_CONTEXT_NO_DEFAULT_INCLUDES |
++                             XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+@@ -550,6 +552,2 @@
+-  names.rules = "evdev";
+-  names.model = "pc105";
+-  names.layout = "us";
+-  names.variant = "";
+-  names.options = "";
+-  keymap->xkb_keymap = xkb_keymap_new_from_names (context, &names, 0);
++  keymap->xkb_keymap = xkb_keymap_new_from_string (context, us_keymap,
++                                                    XKB_KEYMAP_FORMAT_TEXT_V1, 0);
+@@ -620 +618,2 @@
+-  context = xkb_context_new (0);
++  context = xkb_context_new (XKB_CONTEXT_NO_DEFAULT_INCLUDES |
++                             XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+@@ -624 +623 @@
+-  map_str = mmap (NULL, size, PROT_READ, MAP_SHARED, fd, 0);
++  map_str = mmap (NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+--- a/gtk/gtkcssimageradial.c
++++ b/gtk/gtkcssimageradial.c
+@@ -146,2 +146,2 @@
+-          hradius = M_SQRT2 * MIN (x, width - x);
+-          vradius = M_SQRT2 * MIN (y, height - y);
++          hradius = G_SQRT2 * MIN (x, width - x);
++          vradius = G_SQRT2 * MIN (y, height - y);
+@@ -150,2 +150,2 @@
+-          hradius = M_SQRT2 * MAX (x, width - x);
+-          vradius = M_SQRT2 * MAX (y, height - y);
++          hradius = G_SQRT2 * MAX (x, width - x);
++          vradius = G_SQRT2 * MAX (y, height - y);
+--- a/meson.build
++++ b/meson.build
+@@ -248 +248 @@
+-  'rint',
++  # Use fallback-c89.c for rint and fmin. The SDK lacks declarations.
+@@ -254 +253,0 @@
+-  'fmin',

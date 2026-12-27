@@ -1,0 +1,17 @@
+--- a/src/cairo-ps-surface.c
++++ b/src/cairo-ps-surface.c
+@@ -108,2 +108,5 @@
+-    (void)buf;
+-    return ctime(timep);
++    struct tm local;
++    if (!localtime_r (timep, &local) ||
++        !strftime (buf, 26, "%a %b %d %H:%M:%S %Y\n", &local))
++        strcpy (buf, "unknown\n");
++    return buf;
+--- a/meson.build
++++ b/meson.build
+@@ -583,3 +583 @@
+-if zlib_dep.found()
+-  conf.set('CAIRO_HAS_INTERPRETER', 1)
+-endif
++# GTK needs PDF and PostScript, not the standalone script interpreter.
