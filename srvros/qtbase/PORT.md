@@ -107,7 +107,9 @@ tools/host-env.sh python3 tools/wayland_smoke.py --qt --editor --windows --kerne
 `build/qt/media-probe`. It compiles a bundled libpng unit, the PNG
 handler, QListWidget, QTreeWidget, QTableWidget and the editor without
 linking. Use `--build media` to request these features in the full
-native build. The default Widgets build keeps its reduced codec set.
+native build and link the `srvros_viewer` PNG viewer. Run the paired
+OS test with `tools/host-env.sh python3 tools/wayland_smoke.py --viewer --clipboard`.
+The default Widgets build keeps its reduced codec set.
 The expanded build uses Qt Base’s bundled libpng. Retain its license
 from `src/3rdparty/libpng/LICENSE` in redistributed bundles.
 
@@ -119,7 +121,7 @@ OS test with `tools/host-env.sh python3 tools/wayland_smoke.py --calculator`.
 The clipboard client is only staged by the SrvrOS `--clipboard` smoke
 test on a disposable image. Its base Widgets variant receives PNG bytes
 and returns them to GTK for decoding. The media variant checks the pixel
-in Qt as well.
+in Qt and returns a newly encoded PNG with a distinct second color.
 
 ## Wayland keyboard
 
@@ -132,7 +134,11 @@ The driver passes those paths to Qt's FindXKB module and requires
 Qt reads the complete two-group keymap from the seat descriptor. Its XKB context
 does not search system include paths or use environment layout names.
 The bridge supplies the modifier masks and Qt translates the evdev codes
-into key events. The port omits Compose and the X11 layout database.
+into key events. Rebuild the matched Wayland port before Qt. The static
+`QComposePlatformInputContextPlugin` loads its in-memory UTF-8 rules on
+first use, using the seat's XKB context without an X11 layout database.
+Pending sequences reset on a change of focus. Use the OS `--compose` test
+to check dead keys and Multi_key with both native editors.
 The optional guest tests exercise a line edit, Return, a button and a
 multiline editor with modal dialogs, menus and clipboard transfers.
 
@@ -165,6 +171,6 @@ a missing file, clipboard editing and reopening the persisted document.
 The raster profile excludes OpenGL, Vulkan, cursor themes and accessibility.
 Qt warns that disabling accessibility is unsupported. The build selects
 bundled FreeType and HarfBuzz. The bridge passes the bundle root
-and Wayland socket to the client. Qt looks in `Contents/resources` for fonts.
+and Wayland socket to the client. Qt uses the shared desktop fonts with a `Contents/resources` fallback.
 The paired OS image includes the Qt editor when both toolkit ports are
 staged. Calculator and the clipboard probes are optional guest fixtures.

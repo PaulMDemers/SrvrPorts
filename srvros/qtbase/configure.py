@@ -191,6 +191,8 @@ def configure(prefix, scanner, archive, build):
         targets = ['srvros_qtcore']
         if build in ('widgets', 'media'):
             targets.extend(('srvros_hello', 'srvros_editor', 'srvros_calculator', 'srvros_clipboard'))
+        if build == 'media':
+            targets.append('srvros_viewer')
         # The full archive build takes longer than the individual probe timeout.
         subprocess.run(['ninja', '-C', target, '-j2', *targets], check=True, env=environment)
         return
