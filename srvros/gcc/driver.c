@@ -445,6 +445,10 @@ static int gnu_link(char *out, char **inputs, int count, int nostdlib, char *son
 #ifdef SRVROS_SYSTEM
         args[n++] = "-s";
         args[n++] = "/build/sdk/lib/libsrvrui.a";
+#elif defined(SRVROS_DESKTOP)
+        /* The hosted SDK contains libc and the desktop client API.
+         * Widget and drawing implementations ship with the live system. */
+        args[n++] = SYSTEM_SDK "/lib/libsrvrui.a";
 #endif
         if (use_cpp) {
             args[n++] = GCC14_LIB "/hosted.o";

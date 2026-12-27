@@ -160,7 +160,9 @@ The matched SrvrOS `tools/gcc_system_smoke.py` installs the verified
 second stage alongside [GNU as and ld 2.45.1](../binutils245/PORT.md).
 It uses a fresh disposable workspace. The original verified volume is
 only read. Use `/out/sdk/stage2/gcc` or `/out/sdk/stage2/g++` for the
-hosted SDK. The private system driver uses the current build's headers,
+hosted SDK. The workstation launchers use `-DSRVROS_DESKTOP` to include
+the live system's `/fat/sdk/lib/libsrvrui.a` for desktop applications.
+The private system driver uses the current build's headers,
 startup, libc and UI library. Its network tools use the development heap
 and stdio overrides. Both drivers use the same cc1 and cc1plus.
 
