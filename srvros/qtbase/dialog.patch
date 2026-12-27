@@ -24,3 +24,11 @@
              if (m_platformHelper) {
                  QObject::connect(m_platformHelper, SIGNAL(accept()), dialog, SLOT(accept()));
                  QObject::connect(m_platformHelper, SIGNAL(reject()), dialog, SLOT(reject()));
+--- a/src/widgets/dialogs/qfiledialog.cpp
++++ b/src/widgets/dialogs/qfiledialog.cpp
+@@ -1438,2 +1438,5 @@
+
++    // setMimeTypeFilters repopulates this list after creating its name
++    // filters. A later explicit setNameFilters replaces the MIME rules.
++    d->options->setMimeTypeFilters({});
+     d->options->setNameFilters(cleanedFilters);

@@ -78,9 +78,11 @@ the fallback widget only when needed and replays the folder and name.
 The matched SDK supports Open with multiple local files, Select Folder
 for one existing directory, and named GtkFileFilter pattern groups.
 The chooser returns GFiles in listing order and retains the selected
-filter. MIME or custom rules, previews, extra widgets, GTK-managed
-overwrite confirmation and requests without the bridge keep the GTK
-path. The editor handles overwrite confirmation itself.
+filter. GtkFileFilter groups may combine basename patterns with MIME
+types such as `image/jpeg` or `text/*`. The SDK matches MIME rules by
+extension. Patterns support bracket sets, ranges, negation and escapes.
+Unknown MIME types, callback rules, previews, extra widgets, GTK-managed
+overwrite confirmation and requests without the bridge keep the GTK path. The editor handles overwrite confirmation itself.
 
 Run `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --windows --kernel build/kernel/srvros.elf`
 from the matched OS tree to exercise the native chooser through the editor.

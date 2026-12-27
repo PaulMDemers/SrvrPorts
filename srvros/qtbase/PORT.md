@@ -125,8 +125,15 @@ supports ExistingFiles and Directory, and returns local URLs and the
 chosen name filter. The matched SDK supports up to 16 files and eight
 named groups of six wildcard patterns. The helper asks before replacing
 a file unless the application suppresses confirmation. The Qt editor
-handles that prompt itself. MIME filters, unsupported patterns and
-explicit non-native dialogs retain the Qt widget path.
+handles that prompt itself.
+
+QFileDialog can also use `setMimeTypeFilters()` and
+`selectMimeTypeFilter()`. The SDK uses case-insensitive extension
+matching for known MIME types and families. The helper reports the
+chosen type through `selectedMimeTypeFilter()`. A subsequent
+`setNameFilters()` replaces the MIME list and supports bracket sets,
+ranges, negation and escaped literals. Unsupported rules and explicit
+non-native dialogs retain the Qt widget path.
 
 After rebuilding with `--build widgets`, run
 `tools/host-env.sh python3 tools/wayland_smoke.py --editor --windows --kernel build/kernel/srvros.elf`
