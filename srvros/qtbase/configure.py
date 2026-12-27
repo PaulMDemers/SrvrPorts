@@ -28,7 +28,7 @@ def prepare(archive, directory, native):
         tar.extractall(directory, filter='data')
     run('patch', '--batch', '-p1', '-F0', '-i', PORT / 'srvros.patch', cwd=source)
     if native:
-        for name in ('native.patch', 'xkb.patch', 'editor.patch', 'drag.patch'):
+        for name in ('native.patch', 'xkb.patch', 'editor.patch', 'drag.patch', 'shm.patch'):
             run('patch', '--batch', '-p1', '-F0', '-i', PORT / name, cwd=source)
     spec = source / 'mkspecs/srvros-clang'
     spec.mkdir(exist_ok=True)
