@@ -6,6 +6,8 @@
 #include <srvros/sys.h>
 #include <srvros/path_limits.h>
 #include <string.h>
+#include <stdlib.h>
+#include <limits.h>
 
 int uv_exepath(char* buffer, size_t* size) {
   char path[SRV_PATH_MAX];
@@ -42,15 +44,48 @@ uint64_t uv_get_available_memory(void) {
   return uv_get_free_memory();
 }
 
-/* No load averages or per-CPU accounting yet. */
 void uv_loadavg(double avg[3]) {
-  avg[0] = avg[1] = avg[2] = 0;
+  if (getloadavg(avg, 3) != 3)
+    avg[0] = avg[1] = avg[2] = 0;
 }
 
 int uv_cpu_info(uv_cpu_info_t** cpus, int* count) {
+  struct srv_cpu_stats stats;
+  uv_cpu_info_t* items;
+  unsigned int online;
+  unsigned int i;
+  long rc;
+
   *cpus = NULL;
   *count = 0;
-  return UV_ENOSYS;
+  rc = srv_cpu_stats(0, &stats);
+  if (rc < 0)
+    return UV__ERR(-rc);
+  online = stats.online;
+  if (!online || online > INT_MAX)
+    return UV_EIO;
+  items = uv__calloc(online, sizeof(*items));
+  if (!items)
+    return UV_ENOMEM;
+  for (i = 0; i < online; i++) {
+    if (i && (rc = srv_cpu_stats(i, &stats)) < 0) {
+      uv_free_cpu_info(items, i);
+      return UV__ERR(-rc);
+    }
+    items[i].model = uv__strdup(stats.model);
+    if (!items[i].model) {
+      uv_free_cpu_info(items, i);
+      return UV_ENOMEM;
+    }
+    items[i].speed = stats.base_mhz;
+    items[i].cpu_times.user = stats.user_us / 1000;
+    items[i].cpu_times.nice = stats.nice_us / 1000;
+    items[i].cpu_times.sys = stats.system_us / 1000;
+    items[i].cpu_times.idle = stats.idle_us / 1000;
+  }
+  *cpus = items;
+  *count = online;
+  return 0;
 }
 
 int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {

@@ -114,6 +114,16 @@ Bundled libuv 1.52.1 uses the [SrvrOS event backend](linux/runtime/events.c)
 and the POSIX monotonic clock.
 [SrvrOS hooks](linux/runtime/platform.c) supply the executable path and
 private mapped memory. The SDK provides sysinfo, getrandom and statvfs.
+M62.1 requires the matching SrvrOS SDK and kernel with `SYS_CPU_STATS`
+and `SYS_PROCESS_PRIORITY`. Bundled libuv uses `srv_cpu_stats` for the online
+CPU model, nominal MHz and cumulative user, nice, system and idle milliseconds.
+The scheduler runs on CPU0. IRQ time is included in the interrupted context.
+`getloadavg` supplies runnable-thread averages. The Unix priority path uses
+the SDK process nice implementation. The larger listener table and socket
+descriptor range require no Node-specific changes. From the parent checkout
+run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite scheduling --timeout 240"`
+and repeat with `--suite parallel` and `--cat build/userspace/cat.elf` after
+building the guest cat utility. The upstream tests and source pin are unchanged.
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
 auxiliary threads per process. The [worker test](linux/runtime/apps/workers.js)
 keeps four JavaScript workers alive together while using asynchronous
