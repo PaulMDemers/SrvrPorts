@@ -120,12 +120,13 @@ multiline editor with modal dialogs, menus and clipboard transfers.
 
 The widget build enables `QT_FEATURE_filedialog`. The [dialog patch](dialog.patch)
 selects the [SrvrOS helper](qsrvrosfiledialog_p.h) for QFileDialog in
-a private Wayland session. It supports one local document, carries the
-starting directory or selected name, returns a local URL and asks before
-replacing an existing file unless the application suppresses confirmation.
-The Qt editor handles that prompt itself. Directory mode, multiple selections,
-custom filters and explicit non-native dialogs retain the Qt widget path.
-Only the single-document desktop path has guest coverage.
+a private Wayland session. It carries the starting directory or file,
+supports ExistingFiles and Directory, and returns local URLs and the
+chosen name filter. The matched SDK supports up to 16 files and eight
+named groups of six wildcard patterns. The helper asks before replacing
+a file unless the application suppresses confirmation. The Qt editor
+handles that prompt itself. MIME filters, unsupported patterns and
+explicit non-native dialogs retain the Qt widget path.
 
 After rebuilding with `--build widgets`, run
 `tools/host-env.sh python3 tools/wayland_smoke.py --editor --windows --kernel build/kernel/srvros.elf`
