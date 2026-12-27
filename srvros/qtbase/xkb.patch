@@ -74,11 +74,56 @@
  void QWaylandInputContext::ensureInitialized()
 --- a/src/plugins/platforms/wayland/qwaylandintegration.cpp
 +++ b/src/plugins/platforms/wayland/qwaylandintegration.cpp
-@@ -517,5 +517,6 @@
+@@ -518,9 +518,11 @@
+
+ #if QT_CONFIG(xkbcommon)
+     QXkbCommon::setXkbContext(mInputContext.data(), mDisplay->xkbContext());
++#ifndef Q_OS_SRVROS
+     if (QWaylandInputContext* waylandInput = qobject_cast<QWaylandInputContext*>(mInputContext.get())) {
+         waylandInput->setXkbContext(mDisplay->xkbContext());
+     }
++#endif
+ #endif
+
+     qCDebug(lcQpaWayland) << "using input method:" << (inputContext() ? inputContext()->metaObject()->className() : "<none>");
+--- a/src/plugins/platforminputcontexts/compose/qcomposeplatforminputcontext.cpp
++++ b/src/plugins/platforminputcontexts/compose/qcomposeplatforminputcontext.cpp
+@@ -9,7 +9,7 @@
+ #include <QtGui/QKeyEvent>
+ #include <QtGui/QGuiApplication>
+
+-#include <locale.h>
++#include <xkbcommon/srvros-compose.h>
+
+ QT_BEGIN_NAMESPACE
+
+@@ -38,18 +38,7 @@
      }
 
--#if QT_CONFIG(xkbcommon)
-+// The SrvrOS port supports keymaps and key state but omits Compose.
-+#if QT_CONFIG(xkbcommon) && !defined(Q_OS_SRVROS)
-     QXkbCommon::setXkbContext(mInputContext.data(), mDisplay->xkbContext());
-     if (QWaylandInputContext* waylandInput = qobject_cast<QWaylandInputContext*>(mInputContext.get())) {
+     m_initialized = true;
+-    // Get locale from user env settings, see also
+-    // https://xkbcommon.org/doc/current/group__compose.html#compose-locale
+-    const char *locale = getenv("LC_ALL");
+-    if (!locale || !*locale)
+-        locale = getenv("LC_CTYPE");
+-    if (!locale || !*locale)
+-        locale = getenv("LANG");
+-    if (!locale || !*locale)
+-         locale = "C";
+-    qCDebug(lcXkbCompose) << "detected locale:" << locale;
+-
+-    m_composeTable = xkb_compose_table_new_from_locale(m_XkbContext, locale, XKB_COMPOSE_COMPILE_NO_FLAGS);
++    m_composeTable = srvros_compose_table(m_XkbContext);
+     if (m_composeTable)
+         m_composeState = xkb_compose_state_new(m_composeTable, XKB_COMPOSE_STATE_NO_FLAGS);
+
+@@ -121,7 +110,9 @@
+
+ void QComposeInputContext::setFocusObject(QObject *object)
+ {
++    if (m_focusObject != object)
++        reset();
+     m_focusObject = object;
+ }
+
+ void QComposeInputContext::reset()

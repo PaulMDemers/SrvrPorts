@@ -89,7 +89,12 @@ for the independent host interaction and target compilation tests.
 * The static libxkbcommon build uses Bison for the upstream keymap parser
   and [xkb-config.h](xkb-config.h) for the SDK feature subset. Clients
   compile a complete text keymap from the Wayland descriptor and apply
-  modifier masks. The build omits X11, Compose and the layout registry.
+  modifier masks. The static library also includes the Compose parser,
+  table and state API. The generated `xkbcommon/srvros-compose.h` embeds
+  the UTF-8 table from `test/data/locale/en_US.UTF-8/Compose` in the
+  same verified archive. Only clients calling `srvros_compose_table`
+  link those bytes. The staged upstream license covers the test data.
+  The build omits X11 and the layout registry.
   No system rules database is installed. Run `run /fat/bin/wlkeys` in the
   test guest to check the map, masks and logical key transitions.
 * The sample uses Weston's original `clients/simple-shm.c` and

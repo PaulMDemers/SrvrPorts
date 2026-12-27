@@ -2,7 +2,13 @@
 add_executable(srvros_qtcore "${SRVROS_ROOT}/tools/test_qt_core.cpp")
 target_link_libraries(srvros_qtcore PRIVATE Qt6::Core)
 
-foreach(app IN ITEMS hello editor calculator clipboard)
+set(apps hello editor calculator clipboard)
+if(QT_FEATURE_imageformat_png AND QT_FEATURE_listwidget)
+    list(APPEND apps viewer)
+endif()
+set(clients srvros_qtcore)
+foreach(app IN LISTS apps)
+    list(APPEND clients srvros_${app})
     if(app STREQUAL "clipboard")
         set(client "${SRVROS_ROOT}/tools/test_clipboard_qt.cpp")
     else()
@@ -17,13 +23,14 @@ foreach(app IN ITEMS hello editor calculator clipboard)
         target_include_directories(srvros_calculator PRIVATE "${example}")
         set_target_properties(srvros_calculator PROPERTIES AUTOMOC ON)
     endif()
-    target_link_libraries(srvros_${app} PRIVATE Qt6::Widgets
+    target_compile_definitions(srvros_${app} PRIVATE SRVROS_QT_COMPOSE)
+    target_link_libraries(srvros_${app} PRIVATE Qt6::Widgets Qt6::QComposePlatformInputContextPlugin
         Qt6::QWaylandIntegrationPlugin Qt6::QWaylandXdgShellIntegrationPlugin
         "${SRVROS_ROOT}/build/wayland/lib/libffi.a")
     qt6_import_plugins(srvros_${app} NO_DEFAULT)
     qt6_finalize_target(srvros_${app})
 endforeach()
 
-set_target_properties(srvros_qtcore srvros_hello srvros_editor srvros_calculator srvros_clipboard PROPERTIES
+set_target_properties(${clients} PROPERTIES
     SUFFIX ".elf"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

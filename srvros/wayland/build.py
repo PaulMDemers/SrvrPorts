@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Cross-build the private-socket Wayland subset for the matched SrvrOS SDK."""
 import argparse
+import json
 import os
 from pathlib import Path
 import platform
@@ -70,7 +71,7 @@ def libffi(work, archive):
 
 
 def xkbcommon(work, include, lib):
-    # Keymap text, state and keysym APIs only. No X11, registry or Compose.
+    # Use the complete seat keymap and the pinned UTF-8 Compose table.
     source = work / XKB
     shutil.copyfile(PORT / 'xkb-config.h', source / 'config.h')
     run('bison', '--defines=parser.h', '-o', 'parser.c', '-p', '_xkbcommon_',
@@ -79,6 +80,7 @@ def xkbcommon(work, include, lib):
             'keymap-priv', 'state', 'text', 'utf8', 'utils')
     units = [source / 'src' / f'{name}.c' for name in core]
     units.extend(sorted((source / 'src/xkbcomp').glob('*.c')))
+    units.extend(sorted((source / 'src/compose').glob('*.c')))
     objects = []
     for unit in [*units, source / 'parser.c']:
         obj = source / f'{unit.parent.name}-{unit.stem}.o'
@@ -88,8 +90,21 @@ def xkbcommon(work, include, lib):
     run(ZIG, 'ar', 'rcs', lib / 'libxkbcommon.a', *objects)
     headers = include / 'xkbcommon'
     headers.mkdir()
-    for name in ('xkbcommon.h', 'xkbcommon-keysyms.h', 'xkbcommon-names.h', 'xkbcommon-compat.h'):
+    for name in ('xkbcommon.h', 'xkbcommon-keysyms.h', 'xkbcommon-names.h', 'xkbcommon-compat.h',
+                 'xkbcommon-compose.h'):
         shutil.copyfile(source / 'include/xkbcommon' / name, headers / name)
+    # Keep the upstream data in the matched build, alongside its LICENSE.
+    # Only clients using this helper link the table into their binaries.
+    table = source / 'test/data/locale/en_US.UTF-8/Compose'
+    with (headers / 'srvros-compose.h').open('w', encoding='utf-8') as out:
+        out.write('#pragma once\n#include <xkbcommon/xkbcommon-compose.h>\n'
+                  'static inline struct xkb_compose_table *srvros_compose_table(struct xkb_context *ctx) {\n'
+                  '    static const char rules[] =\n')
+        for line in table.read_text(encoding='utf-8').splitlines(keepends=True):
+            if line.strip() and not line.lstrip().startswith('#'):
+                out.write(json.dumps(line, ensure_ascii=False) + '\n')
+        out.write('    ;\n    return xkb_compose_table_new_from_buffer(ctx, rules, sizeof(rules) - 1,\n'
+                  '        "en_US.UTF-8", XKB_COMPOSE_FORMAT_TEXT_V1, XKB_COMPOSE_COMPILE_NO_FLAGS);\n}\n')
 
 
 def weston_sample(work, include, lib):

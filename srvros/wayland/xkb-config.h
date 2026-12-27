@@ -2,6 +2,7 @@
 #define _GNU_SOURCE 1
 #define DFLT_XKB_CONFIG_ROOT "/usr/share/X11/xkb"
 #define DFLT_XKB_CONFIG_EXTRA_PATH "/etc/xkb"
+#define XLOCALEDIR "/usr/share/X11/locale"
 #define DEFAULT_XKB_RULES "evdev"
 #define DEFAULT_XKB_MODEL "pc105"
 #define DEFAULT_XKB_LAYOUT "us"
