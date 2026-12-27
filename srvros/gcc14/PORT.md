@@ -153,3 +153,29 @@ Both guest filesystem checks and the offline host check were clean.
 
 The rebased revisions with identical compiler inputs are Ports
 `ecd2687` and SrvrOS `deecd5959` (page tables) and `13a9e5cc9` (SDK).
+
+## Persistent use and system builds
+
+The matched SrvrOS `tools/gcc_system_smoke.py` installs the verified
+second stage alongside [GNU as and ld 2.45.1](../binutils245/PORT.md).
+It uses a fresh disposable workspace. The original verified volume is
+only read. Use `/out/sdk/stage2/gcc` or `/out/sdk/stage2/g++` for the
+hosted SDK. The workstation launchers use `-DSRVROS_DESKTOP` to include
+the live system's `/fat/sdk/lib/libsrvrui.a` for desktop applications.
+The private system driver uses the current build's headers,
+startup, libc and UI library. Its network tools use the development heap
+and stdio overrides. Both drivers use the same cc1 and cc1plus.
+
+The GCC 14 launcher accepts nonrecursive `@file` arguments with quotes
+and backslash escaping. The limit is 64 KiB of response storage and
+512 arguments, including the program name. Long link lines are sent to
+GNU ld through a temporary response file. Front-end options remain
+bounded by the SrvrOS spawn ABI. Supported additions include `-r`,
+`-T`, `-Wl,`, `-Xlinker`, `-nostartfiles`, `-nodefaultlibs`,
+`-isystem`, `-include`, x86 machine switches and section splitting.
+Use trusted build recipes. The driver implements a subset of GCC's
+command-line interface. It does not interpret GCC specs files.
+
+Run `python3 -B ports/srvros/gcc14/test_driver.py` on x86-64 Linux
+for response parsing, assembly preprocessing, static linking, long
+relocatable links and preservation of an earlier output on failure.

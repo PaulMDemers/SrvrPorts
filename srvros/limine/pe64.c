@@ -1,4 +1,4 @@
-/* Relocatable PE32+ application from the matched TinyCC/NASM ELF objects.
+/* Relocatable PE32+ application from the matched C and NASM ELF objects.
  * RVAs and file offsets coincide. Resolve PC-relative references once,
  * and keep all absolute pointer locations for firmware relocation. */
 #define PREFERRED 0x400000u
@@ -93,7 +93,9 @@ static void fixups(void) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    int selector = argc == 2 && !strcmp(argv[1], "--selector");
+    if (argc != 1 && !selector) return 2;
     current = "objects";
     FILE *f = fopen(current, "r");
     if (!f) die("open", current);
@@ -104,7 +106,7 @@ int main(void) {
         *end = 0;
         struct object *o = &files[count++];
         strcpy(o->source, line);
-        strcpy(o->path, line);
+        strcpy(o->path, selector && !strcmp(line, "boot.o") ? "selector.o" : line);
         read_object(o);
     }
     if (ferror(f) || fclose(f) || !count) die("read", "objects");
@@ -132,10 +134,10 @@ int main(void) {
     cursor = reloc;
     fixups();
     write_headers(data, reloc);
-    const char *path = "../system/BOOTX64.EFI";
+    const char *path = selector ? "../system/selector.efi" : "../system/BOOTX64.EFI";
     f = fopen(path,"wb");
     if (!f || fwrite(image,1,cursor,f) != cursor || fclose(f)) die("write", path);
-    printf("PE BOOTX64.EFI (%d objects, %u fixups, %lu bytes)\n",
-           count, nsites, (unsigned long)cursor);
+    printf("PE %s (%d objects, %u fixups, %lu bytes)\n",
+           selector ? "selector.efi" : "BOOTX64.EFI", count, nsites, (unsigned long)cursor);
     return 0;
 }

@@ -5,6 +5,11 @@ This profile targets a trusted, single-CPU x86-64 Q35 VM with a serial
 console, ISO 9660 CD and either UEFI with GOP or BIOS with VBE. The normal host-built release and the earlier bootstrap
 CD still have their own boot dependencies.
 
+The matched SrvrOS GCC 14.4 UEFI profile uses the same source selection
+and NASM objects. The PE writer accepts `--selector` to link the developer
+entry from `selector.o` instead of `boot.o`, writing `selector.efi` alongside
+the ordinary `BOOTX64.EFI`. Only the developer disk layout uses this variant.
+
 ## Inputs
 
 `prepare.py` checks SHA-256 before extracting or adapting these upstream
