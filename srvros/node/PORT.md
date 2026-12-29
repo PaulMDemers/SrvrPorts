@@ -141,9 +141,16 @@ loopback addresses. The port uses the SDK socket paths for TCP and UDP.
 M62.4 extends this profile with one advertised prefix and default router,
 recursive DNS server discovery, AAAA lookup and multicast socket options.
 The adapter exposes the configured address on eth0 while its prefix is
-valid. The target patch enables libuv's multicast interface selection and
-validates addresses before returning ENOSYS for source-specific filters.
-Use the matched SDK and kernel for the new address queries and UDP options.
+valid and duplicate address detection has completed.
+
+M62.5 restores upstream libuv's IPv4 and IPv6 source membership handlers.
+Use a matched SDK and kernel with `ip_mreq_source`, `group_source_req` and
+the source membership operations on `SYS_NET_IPV6`. The SDK supports
+IPv4 groups and link-local IPv6 groups on the default Ethernet interface.
+Each UDP socket holds eight group or group/source entries. While address
+detection is pending or after a duplicate, libuv omits the affected
+Ethernet address and continues to report loopback. The OS handles router
+solicitation, address conflict detection and IGMP/MLD reports.
 
 From SrvrOS, run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite all --timeout 240"`
 and `python3 tools/node_ipv6.py --kvm`. The audit ISO requests clean exFAT
@@ -152,16 +159,15 @@ admission for a disposable disk. A guest launcher drops to UID and GID
 test. With M62.4, the IPv6 and network groups and the independent Ethernet
 test also run as UID 1001. Isolated processes can use TCP and UDP above
 the privileged port range. Interface administration stays restricted.
-Use `--suite network` for the eight additional upstream files.
+Use `--suite network` for the 18-file network group. The separate Ethernet
+test checks source filtering and report packets with a private QEMU peer.
 
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
 auxiliary threads per process. The [worker test](linux/runtime/apps/workers.js)
 keeps four JavaScript workers alive together while using asynchronous
 filesystem and zlib calls.
-Increasing pool sizes can exhaust the process thread limit. Source-specific
-multicast, multicast interface selection and CPU details are unavailable.
-Process titles
-update argv only. Load averages are zero. WASI rejects unsupported
+Increasing pool sizes can exhaust the process thread limit. Process titles
+update argv only. WASI rejects unsupported
 synchronous descriptor flags.
 
 ## Filesystem and networking (M5)
