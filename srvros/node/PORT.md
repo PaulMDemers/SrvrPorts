@@ -138,14 +138,21 @@ M62.3 uses the matched SrvrOS IPv6 SDK and kernel. The bundled libuv
 [platform adapter](linux/runtime/platform.c) reports IPv4 and IPv6 on
 `eth0` and `lo`, using `SYS_NET_IPV6` to retrieve the link-local and
 loopback addresses. The port uses the SDK socket paths for TCP and UDP.
-Routed IPv6 and DNS AAAA queries remain outside this profile.
+M62.4 extends this profile with one advertised prefix and default router,
+recursive DNS server discovery, AAAA lookup and multicast socket options.
+The adapter exposes the configured address on eth0 while its prefix is
+valid. The target patch enables libuv's multicast interface selection and
+validates addresses before returning ENOSYS for source-specific filters.
+Use the matched SDK and kernel for the new address queries and UDP options.
 
 From SrvrOS, run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite all --timeout 240"`
 and `python3 tools/node_ipv6.py --kvm`. The audit ISO requests clean exFAT
 admission for a disposable disk. A guest launcher drops to UID and GID
 1001 before executing Node for the identity probe and upstream access
-test. The isolated process retains filesystem permissions and restrictions
-on networking. The network cases run separately as root.
+test. With M62.4, the IPv6 and network groups and the independent Ethernet
+test also run as UID 1001. Isolated processes can use TCP and UDP above
+the privileged port range. Interface administration stays restricted.
+Use `--suite network` for the eight additional upstream files.
 
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
 auxiliary threads per process. The [worker test](linux/runtime/apps/workers.js)
