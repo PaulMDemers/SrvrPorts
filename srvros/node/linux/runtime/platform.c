@@ -107,12 +107,21 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
   int n = !have_link ? 3 :
           srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_PREFIX_ADDR,
                        (long) &global) == 0 ? 5 : 4;
+  struct in6_addr second_link, second_global;
+  unsigned char second_mac[16];
+  int primary = n;
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_MAC, (long) second_mac) &&
+      !srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_LINK | SRV_IP6_ALT, (long) &second_link)) {
+    n++;
+    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_PREFIX, (long) &second_global))
+      n++;
+  }
   item = uv__calloc(n, sizeof(*item) + IF_NAMESIZE);
   if (!item)
     return UV_ENOMEM;
   for (int slot = 0; slot < n; slot++) {
-    int i = !have_link && slot > 0 ? slot + 1 : slot;
-    item[slot].name = if_indextoname(i < 2 || i == 4 ? 1 : 2,
+    int i = slot >= primary ? 5 + slot - primary : !have_link && slot > 0 ? slot + 1 : slot;
+    item[slot].name = if_indextoname(i >= 5 ? 3 : i < 2 || i == 4 ? 1 : 2,
                                   (char*) (item + n) + slot * IF_NAMESIZE);
     if (!item[slot].name) {
       uv__free(item);
@@ -120,7 +129,7 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
     }
     item[slot].is_internal = i == 2 || i == 3;
     if (!item[slot].is_internal)
-      memcpy(item[slot].phys_addr, status.local_mac, sizeof(item[slot].phys_addr));
+      memcpy(item[slot].phys_addr, i >= 5 ? second_mac : status.local_mac, sizeof(item[slot].phys_addr));
     if (i == 0 || i == 2) {
       item[slot].address.address4.sin_family = AF_INET;
       item[slot].address.address4.sin_addr.s_addr = htonl(i ? INADDR_LOOPBACK : status.local_ip);
@@ -129,8 +138,10 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
     } else {
       struct sockaddr_in6* addr = &item[slot].address.address6;
       addr->sin6_family = AF_INET6;
-      addr->sin6_scope_id = i == 1 ? 1 : 0;
-      if (i == 4) addr->sin6_addr = global;
+      addr->sin6_scope_id = i == 1 ? 1 : i == 5 ? 3 : 0;
+      if (i == 5) addr->sin6_addr = second_link;
+      else if (i == 6) addr->sin6_addr = second_global;
+      else if (i == 4) addr->sin6_addr = global;
       else if (i == 1) addr->sin6_addr = link;
       else if (srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS,
                             SRV_IP6_LOOP, (long) &addr->sin6_addr) < 0) {

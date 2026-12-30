@@ -152,6 +152,14 @@ detection is pending or after a duplicate, libuv omits the affected
 Ethernet address and continues to report loopback. The OS handles router
 solicitation, address conflict detection and IGMP/MLD reports.
 
+M62.6 exposes a second active IPv6 link as `eth1` (index 3) when the
+guest uses e1000 and virtio-net together. The SDK honors IPv6 scope
+IDs and multicast interface selection. For example, use `::%eth1` as
+the interface argument for a UDP6 membership or `setMulticastInterface`.
+IPv4 and DNS configuration remain on eth0. To check the two private
+links, run `python3 tools/node_interfaces.py --kvm --iso build/node-linux/audit.iso`
+from SrvrOS. Only the separate router ISO enables IPv6 multicast forwarding.
+
 From SrvrOS, run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite all --timeout 240"`
 and `python3 tools/node_ipv6.py --kvm`. The audit ISO requests clean exFAT
 admission for a disposable disk. A guest launcher drops to UID and GID
@@ -159,7 +167,7 @@ admission for a disposable disk. A guest launcher drops to UID and GID
 test. With M62.4, the IPv6 and network groups and the independent Ethernet
 test also run as UID 1001. Isolated processes can use TCP and UDP above
 the privileged port range. Interface administration stays restricted.
-Use `--suite network` for the 18-file network group. The separate Ethernet
+Use `--suite network` for the 28-file network group. The separate Ethernet
 test checks source filtering and report packets with a private QEMU peer.
 
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
