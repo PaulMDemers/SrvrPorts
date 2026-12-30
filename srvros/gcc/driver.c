@@ -280,7 +280,9 @@ static int assemble(char *source, char *object, int asm_input) {
      * inputs without an explicit .note.GNU-stack. */
     args[n++] = "--noexecstack";
 #endif
-#ifdef SRVROS_SYSTEM
+#if defined(SRVROS_SYSTEM) && !defined(SRVROS_BINUTILS_224)
+    /* GAS 2.24 predates GOTPCRELX. Only newer assemblers need the
+     * switch to keep the UEFI relocations consumable by pe64. */
     if (pic) args[n++] = "-mrelax-relocations=no";
 #endif
     if (asm_input && debug) args[n++] = "--gdwarf-2";

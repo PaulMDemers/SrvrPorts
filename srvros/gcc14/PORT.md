@@ -190,3 +190,10 @@ is 91,586,872 bytes and has SHA-256
 The [file list](live.files) is the sorted list of regular paths relative to
 the output of `stage.py --hosted`. Run `test_host.py --rebuild` on the
 original tar.xz to verify both the upstream SHA-512 and this selection.
+
+The live bootstrap keeps its native Binutils 2.24 for the system
+build. The system launcher skips `-mrelax-relocations=no` for this
+assembler, which predates that option. The persistent Binutils 2.45.1
+profile still requests the non-relaxed PIC relocations needed by the
+UEFI build. Use the matched SrvrOS `docs/developer-usb.md` procedure
+for the local Clang seed, empty work disk and offline boot check.
