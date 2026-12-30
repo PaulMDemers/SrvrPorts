@@ -116,11 +116,16 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
     if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_PREFIX, (long) &second_global))
       n++;
   }
+  struct srv_alt_ipv4 alt;
+  int v4 = n;
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP4_ALT_INFO, (long) &alt) &&
+      !srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_MAC, (long) second_mac))
+    n++;
   item = uv__calloc(n, sizeof(*item) + IF_NAMESIZE);
   if (!item)
     return UV_ENOMEM;
   for (int slot = 0; slot < n; slot++) {
-    int i = slot >= primary ? 5 + slot - primary : !have_link && slot > 0 ? slot + 1 : slot;
+    int i = slot == v4 ? 7 : slot >= primary ? 5 + slot - primary : !have_link && slot > 0 ? slot + 1 : slot;
     item[slot].name = if_indextoname(i >= 5 ? 3 : i < 2 || i == 4 ? 1 : 2,
                                   (char*) (item + n) + slot * IF_NAMESIZE);
     if (!item[slot].name) {
@@ -130,11 +135,11 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
     item[slot].is_internal = i == 2 || i == 3;
     if (!item[slot].is_internal)
       memcpy(item[slot].phys_addr, i >= 5 ? second_mac : status.local_mac, sizeof(item[slot].phys_addr));
-    if (i == 0 || i == 2) {
+    if (i == 0 || i == 2 || i == 7) {
       item[slot].address.address4.sin_family = AF_INET;
-      item[slot].address.address4.sin_addr.s_addr = htonl(i ? INADDR_LOOPBACK : status.local_ip);
+      item[slot].address.address4.sin_addr.s_addr = i == 7 ? alt.address : htonl(i ? INADDR_LOOPBACK : status.local_ip);
       item[slot].netmask.netmask4.sin_family = AF_INET;
-      item[slot].netmask.netmask4.sin_addr.s_addr = htonl(i ? 0xff000000u : 0xffffff00u);
+      item[slot].netmask.netmask4.sin_addr.s_addr = i == 7 ? alt.mask : htonl(i ? 0xff000000u : 0xffffff00u);
     } else {
       struct sockaddr_in6* addr = &item[slot].address.address6;
       addr->sin6_family = AF_INET6;

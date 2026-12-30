@@ -156,9 +156,19 @@ M62.6 exposes a second active IPv6 link as `eth1` (index 3) when the
 guest uses e1000 and virtio-net together. The SDK honors IPv6 scope
 IDs and multicast interface selection. For example, use `::%eth1` as
 the interface argument for a UDP6 membership or `setMulticastInterface`.
-IPv4 and DNS configuration remain on eth0. To check the two private
+To check the two private
 links, run `python3 tools/node_interfaces.py --kvm --iso build/node-linux/audit.iso`
-from SrvrOS. Only the separate router ISO enables IPv6 multicast forwarding.
+from SrvrOS. Ordinary boots leave multicast forwarding disabled.
+
+M62.7 adds the configured IPv4 address and mask for eth1 to libuv.
+Use the matched SDK and kernel for IPv4 binding, interface selection
+and scoped name resolution. Set `DNS_INTERFACE=eth1` before launching
+Node to use eth1's advertised IPv6 resolver or connected IPv4 resolver
+for `dns.lookup`. The default is eth0. Explicit c-ares servers still use
+the separate Node resolver API. From SrvrOS run
+`python3 tools/node_qemu_iso.py build/node-linux/dynamic.iso --clean --dynamic`
+and `python3 tools/node_mroute.py --kvm --iso build/node-linux/dynamic.iso`
+to exercise two private links with listener-driven forwarding.
 
 From SrvrOS, run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite all --timeout 240"`
 and `python3 tools/node_ipv6.py --kvm`. The audit ISO requests clean exFAT
@@ -167,7 +177,7 @@ admission for a disposable disk. A guest launcher drops to UID and GID
 test. With M62.4, the IPv6 and network groups and the independent Ethernet
 test also run as UID 1001. Isolated processes can use TCP and UDP above
 the privileged port range. Interface administration stays restricted.
-Use `--suite network` for the 28-file network group. The separate Ethernet
+Use `--suite network` for the 38-file network group. The separate Ethernet
 test checks source filtering and report packets with a private QEMU peer.
 
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
