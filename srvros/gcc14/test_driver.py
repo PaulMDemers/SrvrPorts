@@ -53,6 +53,20 @@ def main():
         run("-r", "-o", "linked.o", "absent.o", bad=True)
         assert old == (root / "linked.o").read_bytes()
         assert not list(root.glob("*.rsp"))
+        # Record the actual PIC assembler invocation for both GNU profiles.
+        (prefix / "gas").rename(prefix / "real-as")
+        wrapper = prefix / "gas"
+        wrapper.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > as.args\nexec "$(dirname "$0")/real-as" "$@"\n')
+        wrapper.chmod(0o755)
+        for legacy in (False, True):
+            if legacy:
+                subprocess.run(["gcc", "-Wall", "-Wextra", "-Werror", "-DSRVROS_GCC14",
+                                "-DSRVROS_GNU_CXX", "-DSRVROS_SYSTEM", "-DSRVROS_BINUTILS_224",
+                                f'-DSRVROS_FS_ROOT="{tmp}"', DRIVER, "-o", gcc], check=True)
+            run("-fPIC", "-c", "entry.c", "-o", "pic.o")
+            flags = (root / "as.args").read_text().splitlines()
+            assert "--noexecstack" in flags
+            assert ("-mrelax-relocations=no" in flags) == (not legacy)
         print("GCC14_DRIVER_OK")
 
 

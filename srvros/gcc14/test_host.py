@@ -102,6 +102,11 @@ if __name__ == '__main__':
         if not source.is_dir():
             source = Path(tmp) / 'release'
             stage(args.release, source, args.rebuild)
+            if args.rebuild:
+                names = sorted(p.relative_to(source).as_posix()
+                               for p in source.rglob('*') if p.is_file())
+                if names != (HERE / 'live.files').read_text().splitlines():
+                    raise ValueError('live.files differs from the hosted release selection')
         check(source, Path(tmp) / 'work')
         if args.rebuild:
             check_rebuild(source, Path(tmp) / 'work')
