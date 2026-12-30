@@ -179,3 +179,14 @@ command-line interface. It does not interpret GCC specs files.
 Run `python3 -B ports/srvros/gcc14/test_driver.py` on x86-64 Linux
 for response parsing, assembly preprocessing, static linking, long
 relocatable links and preservation of an earlier output on failure.
+
+## From an empty work volume
+
+The matched SrvrOS bootstrap script in `tools/selfhost/native` uses the
+live image's Clang seed and native package builder. It extracts the hosted
+profile directly from the GNU archive with the SrvrOS unpacker. The release
+is 91,586,872 bytes and has SHA-256
+`752b6f567beac83159c77a7680b1316bdd784738bff9a9d070112c09da90f6d9`.
+The [file list](live.files) is the sorted list of regular paths relative to
+the output of `stage.py --hosted`. Run `test_host.py --rebuild` on the
+original tar.xz to verify both the upstream SHA-512 and this selection.
