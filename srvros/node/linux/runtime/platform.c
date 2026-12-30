@@ -96,36 +96,39 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
   *count = 0;
   if (srv_net_status_info(&status) < 0)
     return UV_EIO;
-  if (!status.initialized || !status.local_ip)
+  if (!status.initialized)
     return 0;
 
   /* Keep names in the same allocation as the interface array. */
-  struct in6_addr global, link;
-  /* A tentative or duplicate Ethernet address does not disable loopback. */
-  int have_link = srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_LINK,
-                               (long) &link) == 0;
-  int n = !have_link ? 3 :
-          srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_PREFIX_ADDR,
-                       (long) &global) == 0 ? 5 : 4;
-  struct in6_addr second_link, second_global;
+  /* The DHCP leases and SLAAC probes can complete in either order. */
+  struct in6_addr global, link, second_link, second_global;
+  struct srv_alt_ipv4 first, alt;
   unsigned char second_mac[16];
-  int primary = n;
-  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_MAC, (long) second_mac) &&
-      !srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_LINK | SRV_IP6_ALT, (long) &second_link)) {
-    n++;
-    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_PREFIX, (long) &second_global))
-      n++;
+  int slots[8], n = 0;
+  if (status.local_ip) {
+    if (srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP4_PRIMARY_INFO, (long) &first))
+      first.mask = htonl(0xffffff00u);
+    slots[n++] = 0;
   }
-  struct srv_alt_ipv4 alt;
-  int v4 = n;
-  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP4_ALT_INFO, (long) &alt) &&
-      !srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_MAC, (long) second_mac))
-    n++;
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_LINK, (long) &link))
+    slots[n++] = 1;
+  slots[n++] = 2;
+  slots[n++] = 3;
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_PREFIX_ADDR, (long) &global))
+    slots[n++] = 4;
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_MAC, (long) second_mac)) {
+    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_LINK | SRV_IP6_ALT, (long) &second_link))
+      slots[n++] = 5;
+    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_PREFIX, (long) &second_global))
+      slots[n++] = 6;
+    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP4_ALT_INFO, (long) &alt))
+      slots[n++] = 7;
+  }
   item = uv__calloc(n, sizeof(*item) + IF_NAMESIZE);
   if (!item)
     return UV_ENOMEM;
   for (int slot = 0; slot < n; slot++) {
-    int i = slot == v4 ? 7 : slot >= primary ? 5 + slot - primary : !have_link && slot > 0 ? slot + 1 : slot;
+    int i = slots[slot];
     item[slot].name = if_indextoname(i >= 5 ? 3 : i < 2 || i == 4 ? 1 : 2,
                                   (char*) (item + n) + slot * IF_NAMESIZE);
     if (!item[slot].name) {
@@ -139,7 +142,7 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
       item[slot].address.address4.sin_family = AF_INET;
       item[slot].address.address4.sin_addr.s_addr = i == 7 ? alt.address : htonl(i ? INADDR_LOOPBACK : status.local_ip);
       item[slot].netmask.netmask4.sin_family = AF_INET;
-      item[slot].netmask.netmask4.sin_addr.s_addr = i == 7 ? alt.mask : htonl(i ? 0xff000000u : 0xffffff00u);
+      item[slot].netmask.netmask4.sin_addr.s_addr = i == 7 ? alt.mask : i == 2 ? htonl(0xff000000u) : first.mask;
     } else {
       struct sockaddr_in6* addr = &item[slot].address.address6;
       addr->sin6_family = AF_INET6;

@@ -170,6 +170,15 @@ the separate Node resolver API. From SrvrOS run
 and `python3 tools/node_mroute.py --kvm --iso build/node-linux/dynamic.iso`
 to exercise two private links with listener-driven forwarding.
 
+M62.8 enumerates active IPv4 leases and masks independently on eth0 and
+eth1. An unassigned primary address no longer hides the other link or
+loopback. The matching SDK and kernel expose both masks via
+`SYS_NET_IPV6` address queries. For DHCP, route selection, PIM-SSM
+and querier election tests, stage an ISO with
+`python3 tools/node_qemu_iso.py build/node-linux/routing.iso --clean --routing`
+and run `python3 tools/node_routing.py --kvm --iso build/node-linux/routing.iso`.
+The routing ISO uses simulated DHCP servers on private QEMU links.
+
 From SrvrOS, run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite all --timeout 240"`
 and `python3 tools/node_ipv6.py --kvm`. The audit ISO requests clean exFAT
 admission for a disposable disk. A guest launcher drops to UID and GID
@@ -177,7 +186,7 @@ admission for a disposable disk. A guest launcher drops to UID and GID
 test. With M62.4, the IPv6 and network groups and the independent Ethernet
 test also run as UID 1001. Isolated processes can use TCP and UDP above
 the privileged port range. Interface administration stays restricted.
-Use `--suite network` for the 38-file network group. The separate Ethernet
+Use `--suite network` for the 48-file network group. The separate Ethernet
 test checks source filtering and report packets with a private QEMU peer.
 
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
