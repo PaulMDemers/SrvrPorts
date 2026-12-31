@@ -355,7 +355,9 @@ and their libiberty and RTL support. They read the instruction descriptions
 under `gcc/config/i386`, create the predicate, condition, instruction and
 scheduling tables and scan the compiler sources for garbage collector
 metadata. The generator executables use the developer heap and buffered
-stdio from the boot SDK. After `GCC_GENERATORS_OK`, [live.py](live.py)
+stdio from [the matching source tree](live-stdio.c). The stdio wrapper
+uses the port builder’s private atomics so it also works on GCC-built
+live images. After `GCC_GENERATORS_OK`, [live.py](live.py)
 applies the backend and collector adaptations to these new files.
 TinyCC builds both front ends, the support object and the SrvrOS drivers.
 The smoke tests compile a multi-file C program, a C++ template and a

@@ -108,9 +108,24 @@ def configure(cfg):
         (Path('md') / name).write_text(text)
 
 
-def profiles(native=False):
+def profiles(native=False, bridge=False):
     def write(name, flags, cpp=True):
-        if native:
+        if bridge:
+            # GCC 4.9 takes --param and its value as two distinct arguments.
+            options = ['../bridge/cc1plus' if cpp else '../bridge/cc1',
+                       '-quiet', '-w', '-nostdinc', '-fno-stack-protector',
+                       '-ffunction-sections', '-fdata-sections', '-D__SRVROS__', '-D__srvros__',
+                       '-fmax-errors=6', '--param', 'ggc-min-expand=15', '--param', 'ggc-min-heapsize=8192']
+            if cpp:
+                options += ['-std=gnu++11', '-fno-rtti', '-fno-exceptions', '-fno-threadsafe-statics',
+                            '-fno-use-cxa-atexit', '-fno-gnu-unique', '-Wno-narrowing',
+                            '-I../bridge/cxx', '-include', 'cstdlib', '-include', 'iosfwd']
+            else:
+                options += ['-std=gnu11']
+            options += ['-I../bridge/include', '-DGCC49_BRIDGE']
+            if name == 'sdk':
+                options += ['-include', '../port/gcc49.h']
+        elif native:
             from stdcxx import compiler
             options = compiler(cpp) + ['-DGCC14_COMPILER']
             # GCC's default heuristic sees all guest RAM. A single compiler
@@ -134,11 +149,15 @@ def profiles(native=False):
                 options += ['-x', 'c', '-std=gnu11']
             options += ['-isystem', '../sdk/builtin', '-isystem', '../sdk/include']
         options += ['-I../src/include', '-DHAVE_CONFIG_H', *flags]
+        if bridge:
+            options.append('-I../sdk/include')
         if name in ('libiberty', 'generator'):
             options += ['-D' + key + '=gcc14_' + key for key in
                         ('getopt', 'optind', 'optarg', 'opterr', 'optopt')]
         Path(name + '.args').write_text('\n'.join(options) + '\n')
 
+    if bridge:
+        write('containers', [])
     write('sdk', ['-DSRVROS_DEVKIT_STDIO', '-fno-builtin'], False)
     for lib in (*LIBS, 'libcody'):
         extra = ['-DSRCDIR="../src/libcody"'] if lib == 'libcody' else []
@@ -159,7 +178,7 @@ def profiles(native=False):
         write(name, flags + ['-DIN_GCC_FRONTEND', '-I../src/gcc/' + sub])
 
 
-def recipes(cfg, native=False):
+def recipes(cfg, native=False, bridge=False):
     # Keep each command within the interactive shell's argument and line
     # limits. GNU ld reads its long object lists from response files.
     lines = ['set -e']
@@ -198,7 +217,7 @@ def recipes(cfg, native=False):
         lines[:] = commands
 
     def save(name):
-        if not native:
+        if not native and not bridge:
             batch(name)
         for line in lines:
             if len(line) >= 256 or len(re.findall(r'"[^"]*"|[^ ]+', line)) > 16:
@@ -207,7 +226,9 @@ def recipes(cfg, native=False):
         lines[:] = ['set -e']
 
     def compile_file(unit, src, obj):
-        if native:
+        if bridge:
+            lines.append(f'../bridge/native {unit}.args {src} {obj}')
+        elif native:
             lines.append(f'../work/native {unit}.args {src} {obj}')
         else:
             lines.append(f'{CC} -o {obj} --profile {unit}.args {src}')
@@ -244,6 +265,10 @@ def recipes(cfg, native=False):
                for name in ('va_list', 'libtcc1')]
     runtime += [compile_file('libiberty', '../src/libbacktrace/' + name + '.c', name + '.o')
                 for name in ('alloc', 'state', 'nounwind')]
+    if bridge:
+        # The C++11 bootstrap needs the non-template tree and list methods.
+        for name in ('tree', 'list'):
+            runtime.append(compile_file('containers', '../bridge/' + name + '.cc', name + '.o'))
     archive('runtime', runtime)
     save('libs')
 
@@ -364,13 +389,14 @@ def recipes(cfg, native=False):
 
 if __name__ == '__main__':
     native = sys.argv[1:] == ['--rebuild']
-    if sys.argv[1:] and not native:
+    bridge = sys.argv[1:] == ['--bridge']
+    if sys.argv[1:] and not (native or bridge):
         raise ValueError('unexpected configuration arguments')
     config = read()
     for name in [*LIBS, 'libcody', 'c-family', 'common', 'md', *(g + '-obj' for g in LANGUAGES)]:
         Path(name).mkdir(exist_ok=True)
     configure(config)
-    profiles(native)
+    profiles(native, bridge)
     script = (SDK / 'lib/app.ld').read_text().replace('. = 0x500000;', '. = 0x1000000;')
     # Keep empty load segments page-congruent with GNU ld, including
     # for applications with no global data or string constants.
@@ -383,5 +409,5 @@ if __name__ == '__main__':
         from stdcxx import unwind
         script = unwind(script)
     Path('app.ld').write_text(script)
-    recipes(config, native)
+    recipes(config, native, bridge)
     print('GCC14_REBUILD_CONFIGURED' if native else 'GCC14_CONFIGURED')

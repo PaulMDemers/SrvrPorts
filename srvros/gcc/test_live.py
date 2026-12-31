@@ -67,13 +67,11 @@ def test(work, unpack, cc):
     (build / 'alloc.c').write_text('#include "compat.h"\n' +
                                   (ROOT / 'userspace/lib/src/posix_alloc.c').read_text())
     subprocess.run([cc, '-I.', '-I' + str(HERE.parent / 'tinycc/bootstrap'), '-DSRVROS_DEVKIT_HEAP',
-                    '-c', '-o', heap, 'alloc.c'], check=True, cwd=build)
+                    '-Dboot_cas=port_heap_cas', '-Dboot_exchange=port_heap_exchange',
+                    '-r', '-o', heap, 'alloc.c', ROOT / 'tools/portkit/heap-lock.S'], check=True, cwd=build)
     libc = ROOT / 'userspace/lib/src'
-    (build / 'stdio.c').write_text('#include "compat.h"\n' +
-                                   (libc / 'posix_stdio.c').read_text())
-    subprocess.run([cc, '-I.', '-I' + str(HERE.parent / 'tinycc/bootstrap'), '-I' + str(libc),
-                    '-DSRVROS_DEVKIT_STDIO', '-c', '-o', '../gen-stdio.o', 'stdio.c'],
-                   check=True, cwd=build)
+    subprocess.run([cc, '-I.', '-I' + str(libc), '-DSRVROS_DEVKIT_STDIO', '-c',
+                    '-o', '../gen-stdio.o', HERE / 'live-stdio.c'], check=True, cwd=build)
     for line in (build / 'build.sh').read_text().splitlines():
         if line.startswith('cc '):
             args = shlex.split(line.replace('/build/devkit-alloc.o', str(heap)))
