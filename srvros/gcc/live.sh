@@ -5,11 +5,7 @@ recipe=$1
 export GCC_AWK=$PWD/../awk/awk
 export GCC_HEAP=/build/devkit-alloc.o
 export GCC_STDIO=$PWD/gen-stdio.o
-# The live SDK may store the raw libc sources without the TinyCC preamble.
-# Use the matching checkout and the same wrapper as test_live.py.
-echo '#include "compat.h"' > stdio.c
-cat "$SRVROS_OS/userspace/lib/src/posix_stdio.c" >> stdio.c
-cc -I/build -I$recipe/../tinycc/bootstrap -I$SRVROS_OS/userspace/lib/src -DSRVROS_DEVKIT_STDIO -c -o "$GCC_STDIO" stdio.c
+cc -I/build -I$SRVROS_OS/userspace/lib/src -DSRVROS_DEVKIT_STDIO -c -o "$GCC_STDIO" $recipe/live-stdio.c
 export PYTHONHOME=$PWD/../python3
 export PYTHONPATH=$PYTHONHOME/Lib
 ../python3/python3 -B -S "$recipe/live.py" "$SRVROS_OS"
