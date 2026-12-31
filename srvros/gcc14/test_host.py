@@ -48,6 +48,18 @@ def check(src, work):
             obj, flags, source = line.split(' ')
             if not (work / flags).is_file() or not obj.endswith('.o') or not source:
                 raise ValueError(line)
+    bridge = work.parent / 'bridge-check'
+    bridge.mkdir()
+    subprocess.run([sys.executable, '-B', HERE / 'configure.py', '--bridge'], cwd=bridge, check=True)
+    for path in bridge.iterdir():
+        if path.suffix in ('.sh', '.args', '.link') and 'clang' in path.read_text():
+            raise ValueError('unexpected seed in ' + path.name)
+        if path.suffix == '.args':
+            options = path.read_text().splitlines()
+            if options[0] not in ('../bridge/cc1', '../bridge/cc1plus'):
+                raise ValueError('wrong bootstrap compiler ' + options[0])
+            if options[0] == '../bridge/cc1plus' and '-std=gnu++11' not in options:
+                raise ValueError('incorrect bootstrap dialect')
     print('GCC14_PROFILE_OK', sum(len(cfg[group]) for group in LANGUAGES), 'compiler units')
 
 

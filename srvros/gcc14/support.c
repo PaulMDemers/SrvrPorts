@@ -27,3 +27,12 @@ __attribute__((constructor)) static void buffer_output(void) {
     if (atexit(drain_output) != 0) abort();
     setvbuf(stdout, NULL, _IOFBF, 64 * 1024);
 }
+
+#ifdef GCC49_BRIDGE
+/* GCC 4.9's C++ headers expect a callable putc and an allocation failure
+   hook. The build compiler disables exceptions. Hosted programs instead
+   use the full library produced by the new compiler. */
+#undef putc
+int putc(int ch, FILE *stream) { return fputc(ch, stream); }
+void _ZSt17__throw_bad_allocv(void) { abort(); }
+#endif

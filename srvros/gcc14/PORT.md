@@ -1,8 +1,10 @@
 # GCC 14.4.0 for x86-64 SrvrOS
 
-This bootstrap builds GCC's optimizing C and C++ front ends in a running
-SrvrOS session. Use a separate development volume. The [GCC 4.2.4
-port](../gcc/PORT.md) remains available for a TinyCC-only bootstrap.
+The live system can build both GCC front ends from a TinyCC-only
+start using [GCC 4.2.4](../gcc/PORT.md) and [GCC 4.9.4](../gcc49/PORT.md).
+See [the empty-volume procedure](#from-an-empty-work-volume) for this
+path. The separate staged development-volume test below retains its
+original local Clang input.
 
 ## Inputs
 
@@ -183,7 +185,7 @@ relocatable links and preservation of an earlier output on failure.
 ## From an empty work volume
 
 The matched SrvrOS bootstrap script in `tools/selfhost/native` uses the
-live image's Clang seed and native package builder. It extracts the hosted
+live image's TinyCC and native package builder. It extracts the hosted
 profile directly from the GNU archive with the SrvrOS unpacker. The release
 is 91,586,872 bytes and has SHA-256
 `752b6f567beac83159c77a7680b1316bdd784738bff9a9d070112c09da90f6d9`.
@@ -196,4 +198,11 @@ build. The system launcher skips `-mrelax-relocations=no` for this
 assembler, which predates that option. The persistent Binutils 2.45.1
 profile still requests the non-relaxed PIC relocations needed by the
 UEFI build. Use the matched SrvrOS `docs/developer-usb.md` procedure
-for the local Clang seed, empty work disk and offline boot check.
+for the empty work disk and offline boot check.
+
+The live path passes `--bridge` to [start.sh](start.sh). GCC 4.9.4
+compiles the SDK and the first GCC 14 in C11 and C++11 modes. The
+[private compatibility header](gcc49.h) supplies checked seek offsets
+and the x86-64 thread pointer for that older compiler. The resulting
+GCC 14 builds its own hosted runtime and second stage with the same
+recipe used by the staged development-volume test.

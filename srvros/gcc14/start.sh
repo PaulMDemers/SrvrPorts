@@ -8,9 +8,13 @@ export PYTHONHOME=/out/sdk/sdk
 chmod +x ../sdk/bin/awk
 chmod +x ../sdk/bin/gld
 chmod +x ../sdk/bin/gas
-chmod +x ../sdk/bin/clang++
 chmod +x ../sdk/bin/python3
-../sdk/bin/python3 -B -S ../port/configure.py
+case "x$1" in
+    x--bridge) ../sdk/bin/python3 -B -S ../port/configure.py --bridge ;;
+    x) chmod +x ../sdk/bin/clang++
+       ../sdk/bin/python3 -B -S ../port/configure.py ;;
+    *) exit 2 ;;
+esac
 sh libs.sh
 sh options.sh
 sh helpers.sh
