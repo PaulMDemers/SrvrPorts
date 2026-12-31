@@ -16,7 +16,7 @@
 -                    ->createPlatformDialogHelper(static_cast<QPlatformTheme::DialogType>(type));
 +#if QT_CONFIG(filedialog)
 +            if (type == QPlatformTheme::FileDialog && qEnvironmentVariableIsSet(SRV_DOCUMENT_DIALOG_ENV))
-+                m_platformHelper = new QSrvrOSFileDialogHelper(dialog->parentWidget());
++                m_platformHelper = new QSrvrOSFileDialogHelper(dialog);
 +            else
 +#endif
 +                m_platformHelper = QGuiApplicationPrivate::platformTheme()

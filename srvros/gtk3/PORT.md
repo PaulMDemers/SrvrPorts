@@ -88,6 +88,13 @@ Run `tools/host-env.sh python3 tools/wayland_smoke.py --gtk-editor --windows --k
 from the matched OS tree to exercise the native chooser through the editor.
 The full GTK fallback browser is outside the guest checks.
 
+Both native entry points use version 3 of the matched selection SDK.
+After acceptance, `g_object_get_data(G_OBJECT(chooser), SRV_DOCUMENT_SELECTION_KEY)`
+returns a borrowed `struct srv_document_selection` with one snapshot
+per returned path. Copy the result before reuse or destruction. The GTK
+editor takes ownership, verifies the file descriptor on Open and uses
+guarded publication on Save As. GTK fallback dialogs supply no snapshot.
+
 ## Guest scope
 
 Launch `run /fat/bin/deskd --bundle /fat/apps/HelloGtk.app` on the

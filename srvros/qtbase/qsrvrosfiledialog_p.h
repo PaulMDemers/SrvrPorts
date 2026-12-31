@@ -2,6 +2,7 @@
 #include <QtCore/qfileinfo.h>
 #include <QtCore/qpointer.h>
 #include <QtCore/qtimer.h>
+#include <QtCore/qvariant.h>
 #include <QtWidgets/qmessagebox.h>
 #include <qpa/qplatformdialoghelper.h>
 #include <srvros/document_selection.h>
@@ -12,7 +13,7 @@ QT_BEGIN_NAMESPACE
 // signals. Only take over requests representable by the desktop protocol.
 class QSrvrOSFileDialogHelper final : public QPlatformFileDialogHelper
 {
-    QPointer<QWidget> owner;
+    QPointer<QWidget> dialog;
     QUrl folder;
     QList<QUrl> files;
     QString filter, mimeFilter;
@@ -21,7 +22,7 @@ class QSrvrOSFileDialogHelper final : public QPlatformFileDialogHelper
     bool pending = false;
 
 public:
-    explicit QSrvrOSFileDialogHelper(QWidget *parent) : owner(parent) {}
+    explicit QSrvrOSFileDialogHelper(QWidget *widget) : dialog(widget) {}
 
     bool defaultNameFilterDisables() const override { return false; }
     QUrl directory() const override { return folder; }
@@ -52,6 +53,8 @@ public:
 
     bool show(Qt::WindowFlags, Qt::WindowModality, QWindow *) override
     {
+        if (!dialog) return false;
+        dialog->setProperty(SRV_DOCUMENT_SELECTION_KEY, QVariant());
         const auto &o = options();
         const bool save = o->acceptMode() == QFileDialogOptions::AcceptSave;
         const bool directoryMode = o->fileMode() == QFileDialogOptions::Directory
@@ -64,7 +67,7 @@ public:
             return false;
 
         request = {};
-        request.version = 2;
+        request.version = SRV_DOCUMENT_BOUND;
         request.mode = directoryMode ? SRV_DOCUMENT_FOLDER : multiple ? SRV_DOCUMENT_OPEN_MANY
                      : save ? SRV_DOCUMENT_SAVE_AS : SRV_DOCUMENT_OPEN;
         names = o->nameFilters();
@@ -135,11 +138,12 @@ public:
         pending = false;
         const bool save = options()->acceptMode() == QFileDialogOptions::AcceptSave;
         files.clear();
-        srv_document_result result;
-        if (srv_document_select(&request, &result) <= 0) {
+        srv_document_selection checked;
+        if (srv_document_select_bound(&request, &checked) <= 0) {
             emit reject();
             return;
         }
+        const auto &result = checked.result;
         QString selected = QString::fromUtf8(result.paths[0]);
         const QString suffix = options()->defaultSuffix();
         if (save && !suffix.isEmpty() && !QFileInfo(selected).fileName().contains(QLatin1Char('.')))
@@ -147,7 +151,7 @@ public:
         if (save && !options()->testOption(QFileDialogOptions::DontConfirmOverwrite)
             && QFileInfo::exists(selected)) {
             QPointer<QSrvrOSFileDialogHelper> guard(this);
-            const auto answer = QMessageBox::question(owner, tr("Replace file?"),
+            const auto answer = QMessageBox::question(dialog->parentWidget(), tr("Replace file?"),
                 tr("Replace the existing file?"), QMessageBox::Yes | QMessageBox::Cancel,
                 QMessageBox::Cancel);
             if (!guard)
@@ -170,6 +174,14 @@ public:
             emit filterSelected(filter);
             if (!guard)
                 return;
+        }
+        // A default suffix may have changed the actual destination.
+        // Never attach a different file's snapshot to that URL.
+        if (dialog && selected.toUtf8() == result.paths[0]) {
+            QPointer<QSrvrOSFileDialogHelper> guard(this);
+            dialog->setProperty(SRV_DOCUMENT_SELECTION_KEY,
+                QByteArray(reinterpret_cast<const char *>(&checked), sizeof(checked)));
+            if (!guard) return;
         }
         emit accept();
     }
