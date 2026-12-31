@@ -151,8 +151,8 @@ def recipes(cfg):
 
     def link(name, objects, libs):
         opts = ['-static','--wrap=fopen','-z','max-page-size=4096','--gc-sections','-T','app.ld',
-                '/build/sdk/lib/crt.o',*objects,'support.o','stdio.o','heap.o',
-                '--start-group',*libs,'/out/local/lib/gcc/support.o','/build/sdk/lib/libc.a','--end-group']
+                '/fat/sdk/lib/crt.o',*objects,'support.o','stdio.o','heap.o',
+                '--start-group',*libs,'/out/local/lib/gcc/support.o','/fat/sdk/lib/libc.a','--end-group']
         Path(name+'.link').write_text('\n'.join(opts)+'\n')
         lines.extend([f'../sdk/bin/gld -o {name} @{name}.link', 'chmod +x '+name])
 

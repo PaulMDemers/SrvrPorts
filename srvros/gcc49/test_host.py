@@ -26,6 +26,11 @@ def check(work):
             raise ValueError('unexpected compiler arguments '+path.name)
         if args[0] == './old-cxx' and '-std=gnu++98' not in args:
             raise ValueError('bridge requires newer C++')
+    for link in work.glob('*.link'):
+        paths = link.read_text().splitlines()
+        for name in ('crt.o', 'libc.a'):
+            if paths.count('/fat/sdk/lib/' + name) != 1:
+                raise ValueError('expected a live SDK input in ' + link.name)
     for group in ('cc1','cc1plus'):
         paths = (work/(group+'.link')).read_text().splitlines()
         for key in ('backend','front', group):
