@@ -153,6 +153,14 @@ named groups of six wildcard patterns. The helper asks before replacing
 a file unless the application suppresses confirmation. The Qt editor
 handles that prompt itself.
 
+With the matched version 3 SDK, the helper sets a QByteArray property
+named `SRV_DOCUMENT_SELECTION_KEY` on the QFileDialog after successful
+selection. A caller that needs identity must retain the dialog instance,
+check the payload length, copy it into `srv_document_selection` and match
+each path. Static convenience calls expose only paths. The helper omits
+the property when it appends a default suffix. The native editor uses
+guarded publication for Save As and the viewer retains per-file snapshots.
+
 QFileDialog can also use `setMimeTypeFilters()` and
 `selectMimeTypeFilter()`. The paired desktop can inspect file prefixes and fall back to
 case-insensitive extensions for known MIME types and families. The helper reports the
