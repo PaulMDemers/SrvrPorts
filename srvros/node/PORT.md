@@ -279,7 +279,15 @@ SrvrOS `docs/node-port.md` for guest commands and expected disk contents.
 * `spawn.c` connects libuv to POSIX spawn, including the SDK's ordered
   chdir action, inherited descriptors and child pipes. A coalesced exit
   notification wakes the loop to reap children with WNOHANG.
-  Detached and uid/gid-changing children are unsupported.
+  With the M62.12 SDK and kernel, detached children start in a new
+  session and process group via POSIX_SPAWN_SETSID. Explicit effective
+  UID and GID values are accepted when unchanged. Changing either
+  identity is rejected with EPERM. A detached process still inherits
+  explicit descriptors and its parent must unref it to leave early.
+  Rebuild libuv and relink Node against the matching SDK. From SrvrOS,
+  run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite process --timeout 240 --cat build/userspace/cat.elf"`
+  for child-process tests, PTY job control, pipe reuse and session IDs.
+  Use `--suite jobs` for just the PTY and non-root session probes.
 * `make node-addon` builds the sample from `npm/totals.c`. Override
   `NODE_ADDON_SOURCE` and `NODE_ADDON_OUTPUT` for a different C module.
   The SrvrOS SDK compiles position-independent code against the pinned

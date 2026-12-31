@@ -14,8 +14,11 @@ int uv__srvros_spawn(const uv_process_options_t* options, int count,
   int saved[POSIX_SPAWN_FILE_ACTIONS_MAX];
   int used = 0;
   int err;
-  if (options->flags & (UV_PROCESS_DETACHED | UV_PROCESS_SETGID | UV_PROCESS_SETUID))
-    return UV_ENOTSUP;
+  /* The kernel always inherits credentials. An explicit request for
+   * the same identity is a no-op. Never silently drop an ID change. */
+  if (((options->flags & UV_PROCESS_SETGID) && options->gid != getegid()) ||
+      ((options->flags & UV_PROCESS_SETUID) && options->uid != geteuid()))
+    return UV_EPERM;
   if (count > POSIX_SPAWN_FILE_ACTIONS_MAX)
     return UV_E2BIG;
   err = posix_spawn_file_actions_init(&actions);
@@ -46,7 +49,15 @@ int uv__srvros_spawn(const uv_process_options_t* options, int count,
     const char* file = options->file;
     if (strcmp(file, "/bin/sh") == 0)
       file = "/fat/bin/sh";
-    err = posix_spawnp(pid, file, &actions, NULL, options->args, options->env);
+    posix_spawnattr_t attr;
+    err = posix_spawnattr_init(&attr);
+    if (!err) {
+      if (options->flags & UV_PROCESS_DETACHED)
+        err = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+      if (!err)
+        err = posix_spawnp(pid, file, &actions, &attr, options->args, options->env);
+      posix_spawnattr_destroy(&attr);
+    }
   }
   while (used)
     close(saved[--used]);
