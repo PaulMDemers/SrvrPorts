@@ -100,8 +100,13 @@ registrations and uses the SrvrOS SDK linker response file.
 The executable enters upstream `node::Start` with Node's own V8 platform,
 isolate, environment, built-ins and event loop. The pre-V8 CLI patch and
 its standalone compatibility library are excluded. The static build
-disables Node snapshots, code cache, single-executable applications,
-Amaro and the inspector. M11 enabled the bundled SQLite engine.
+disables Node snapshots, code cache, single-executable applications
+and Amaro. M43 enables the V8 and Node inspectors in the full runtime.
+The SDK build uses the pinned GYP inspector generators, V8 inspector
+sources and CRDTP library. The runtime smoke test connects an in-process
+`node:inspector` session and requests the isolate ID without opening a port.
+The OS editor suite uses `--inspect-brk=127.0.0.1:0` for guest-local
+debugging. M11 enabled the bundled SQLite engine.
 The runtime retains V8's startup snapshot and uses the full ICU data
 bundled at the Node pin.
 
@@ -109,14 +114,87 @@ Bundled libuv 1.52.1 uses the [SrvrOS event backend](linux/runtime/events.c)
 and the POSIX monotonic clock.
 [SrvrOS hooks](linux/runtime/platform.c) supply the executable path and
 private mapped memory. The SDK provides sysinfo, getrandom and statvfs.
+M62.1 requires the matching SrvrOS SDK and kernel with `SYS_CPU_STATS`
+and `SYS_PROCESS_PRIORITY`. Bundled libuv uses `srv_cpu_stats` for the online
+CPU model, nominal MHz and cumulative user, nice, system and idle milliseconds.
+The scheduler runs on CPU0. IRQ time is included in the interrupted context.
+`getloadavg` supplies runnable-thread averages. The Unix priority path uses
+the SDK process nice implementation. The larger listener table and socket
+descriptor range require no Node-specific changes. From the parent checkout
+run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite scheduling --timeout 240"`
+and repeat with `--suite parallel` and `--cat build/userspace/cat.elf` after
+building the guest cat utility. The upstream tests and source pin are unchanged.
+
+M62.2 enables the bundled libuv Unix `lutime` implementation in the
+[target patch](linux/runtime/runtime.patch). It requires a matched kernel
+and SDK with `SRV_PATH_LUTIME` for `utimensat(AT_SYMLINK_NOFOLLOW)` and
+`SRV_NET_TTL_LISTEN_NEW` for independent POSIX listeners. The SDK retains
+wildcard bind addresses when reporting unconnected IPv4 endpoints.
+Run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite platform --timeout 240"`
+from SrvrOS to check link timestamps and IPv4 bind behavior. The M62.2
+guest skipped the non-root access test and lacked IPv6.
+
+M62.3 uses the matched SrvrOS IPv6 SDK and kernel. The bundled libuv
+[platform adapter](linux/runtime/platform.c) reports IPv4 and IPv6 on
+`eth0` and `lo`, using `SYS_NET_IPV6` to retrieve the link-local and
+loopback addresses. The port uses the SDK socket paths for TCP and UDP.
+M62.4 extends this profile with one advertised prefix and default router,
+recursive DNS server discovery, AAAA lookup and multicast socket options.
+The adapter exposes the configured address on eth0 while its prefix is
+valid and duplicate address detection has completed.
+
+M62.5 restores upstream libuv's IPv4 and IPv6 source membership handlers.
+Use a matched SDK and kernel with `ip_mreq_source`, `group_source_req` and
+the source membership operations on `SYS_NET_IPV6`. The SDK supports
+IPv4 groups and link-local IPv6 groups on the default Ethernet interface.
+Each UDP socket holds eight group or group/source entries. While address
+detection is pending or after a duplicate, libuv omits the affected
+Ethernet address and continues to report loopback. The OS handles router
+solicitation, address conflict detection and IGMP/MLD reports.
+
+M62.6 exposes a second active IPv6 link as `eth1` (index 3) when the
+guest uses e1000 and virtio-net together. The SDK honors IPv6 scope
+IDs and multicast interface selection. For example, use `::%eth1` as
+the interface argument for a UDP6 membership or `setMulticastInterface`.
+To check the two private
+links, run `python3 tools/node_interfaces.py --kvm --iso build/node-linux/audit.iso`
+from SrvrOS. Ordinary boots leave multicast forwarding disabled.
+
+M62.7 adds the configured IPv4 address and mask for eth1 to libuv.
+Use the matched SDK and kernel for IPv4 binding, interface selection
+and scoped name resolution. Set `DNS_INTERFACE=eth1` before launching
+Node to use eth1's advertised IPv6 resolver or connected IPv4 resolver
+for `dns.lookup`. The default is eth0. Explicit c-ares servers still use
+the separate Node resolver API. From SrvrOS run
+`python3 tools/node_qemu_iso.py build/node-linux/dynamic.iso --clean --dynamic`
+and `python3 tools/node_mroute.py --kvm --iso build/node-linux/dynamic.iso`
+to exercise two private links with listener-driven forwarding.
+
+M62.8 enumerates active IPv4 leases and masks independently on eth0 and
+eth1. An unassigned primary address no longer hides the other link or
+loopback. The matching SDK and kernel expose both masks via
+`SYS_NET_IPV6` address queries. For DHCP, route selection, PIM-SSM
+and querier election tests, stage an ISO with
+`python3 tools/node_qemu_iso.py build/node-linux/routing.iso --clean --routing`
+and run `python3 tools/node_routing.py --kvm --iso build/node-linux/routing.iso`.
+The routing ISO uses simulated DHCP servers on private QEMU links.
+
+From SrvrOS, run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite all --timeout 240"`
+and `python3 tools/node_ipv6.py --kvm`. The audit ISO requests clean exFAT
+admission for a disposable disk. A guest launcher drops to UID and GID
+1001 before executing Node for the identity probe and upstream access
+test. With M62.4, the IPv6 and network groups and the independent Ethernet
+test also run as UID 1001. Isolated processes can use TCP and UDP above
+the privileged port range. Interface administration stays restricted.
+Use `--suite network` for the 48-file network group. The separate Ethernet
+test checks source filtering and report packets with a private QEMU peer.
+
 The port uses the upstream four-thread libuv pool. SrvrOS permits sixteen
 auxiliary threads per process. The [worker test](linux/runtime/apps/workers.js)
 keeps four JavaScript workers alive together while using asynchronous
 filesystem and zlib calls.
-Increasing pool sizes can exhaust the process thread limit. Source-specific
-multicast, multicast interface selection and CPU details are unavailable.
-Process titles
-update argv only. Load averages are zero. WASI rejects unsupported
+Increasing pool sizes can exhaust the process thread limit. Process titles
+update argv only. WASI rejects unsupported
 synchronous descriptor flags.
 
 ## Filesystem and networking (M5)
@@ -201,7 +279,15 @@ SrvrOS `docs/node-port.md` for guest commands and expected disk contents.
 * `spawn.c` connects libuv to POSIX spawn, including the SDK's ordered
   chdir action, inherited descriptors and child pipes. A coalesced exit
   notification wakes the loop to reap children with WNOHANG.
-  Detached and uid/gid-changing children are unsupported.
+  With the M62.12 SDK and kernel, detached children start in a new
+  session and process group via POSIX_SPAWN_SETSID. Explicit effective
+  UID and GID values are accepted when unchanged. Changing either
+  identity is rejected with EPERM. A detached process still inherits
+  explicit descriptors and its parent must unref it to leave early.
+  Rebuild libuv and relink Node against the matching SDK. From SrvrOS,
+  run `make -j1 audit-node NODE_APP_FLAGS="--kvm --suite process --timeout 240 --cat build/userspace/cat.elf"`
+  for child-process tests, PTY job control, pipe reuse and session IDs.
+  Use `--suite jobs` for just the PTY and non-root session probes.
 * `make node-addon` builds the sample from `npm/totals.c`. Override
   `NODE_ADDON_SOURCE` and `NODE_ADDON_OUTPUT` for a different C module.
   The SrvrOS SDK compiles position-independent code against the pinned

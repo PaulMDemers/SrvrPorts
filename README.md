@@ -84,6 +84,9 @@ The first libuv-facing bridge lives in `ports/srvros/uv.c` and
 `ports/srvros/uv.h`. It is intentionally a small srvros compatibility shim, not
 upstream libuv: `/fat/bin/uvdemo` uses it to smoke-test a libuv-shaped loop,
 timers, filesystem requests, and initial TCP/UDP handle entry points.
+The platform helpers use the SrvrOS CPU statistics and load average APIs.
+Build `build/userspace/libuvdemo.elf` and run `tools/libuv_smoke.py` on
+matched SrvrOS images. Node uses its own [bundled libuv](srvros/node/PORT.md).
 
 SQLite is kept as an official amalgamation snapshot rather than a submodule.
 `/fat/bin/sqlitedemo` builds the amalgamation with `SQLITE_OS_OTHER`, registers

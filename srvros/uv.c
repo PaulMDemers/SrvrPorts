@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
+#include <limits.h>
 #include <sys/resource.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -980,21 +981,31 @@ int uv_cpu_info(uv_cpu_info_t **cpu_infos, int *count) {
     }
     *cpu_infos = 0;
     *count = 0;
-    uv_cpu_info_t *info = calloc(1, sizeof(*info));
-    if (info == 0) {
-        return UV_ENOMEM;
+    struct srv_cpu_stats stats;
+    long rc = srv_cpu_stats(0, &stats);
+    if (rc < 0) return uv_translate_sys_error((int)-rc);
+    unsigned online = stats.online;
+    if (!online || online > INT_MAX) return UV_EINVAL;
+    uv_cpu_info_t *info = calloc(online, sizeof(*info));
+    if (info == NULL) return UV_ENOMEM;
+    for (unsigned i = 0; i < online; i++) {
+        if (i && (rc = srv_cpu_stats(i, &stats)) < 0) {
+            uv_free_cpu_info(info, i);
+            return uv_translate_sys_error((int)-rc);
+        }
+        info[i].model = uv_strdup_text(stats.model);
+        if (!info[i].model) {
+            uv_free_cpu_info(info, i);
+            return UV_ENOMEM;
+        }
+        info[i].speed = stats.base_mhz;
+        info[i].cpu_times.user = stats.user_us / 1000;
+        info[i].cpu_times.nice = stats.nice_us / 1000;
+        info[i].cpu_times.sys = stats.system_us / 1000;
+        info[i].cpu_times.idle = stats.idle_us / 1000;
     }
-    info->model = uv_strdup_text("srvros x86_64 virtual CPU");
-    if (info->model == 0) {
-        free(info);
-        return UV_ENOMEM;
-    }
-    double up = 0.0;
-    (void)uv_uptime(&up);
-    info->speed = 0;
-    info->cpu_times.idle = (uint64_t)(up * 1000.0);
     *cpu_infos = info;
-    *count = 1;
+    *count = (int)online;
     return 0;
 }
 
@@ -1085,9 +1096,7 @@ void uv_loadavg(double avg[3]) {
     if (avg == 0) {
         return;
     }
-    avg[0] = 0.0;
-    avg[1] = 0.0;
-    avg[2] = 0.0;
+    if (getloadavg(avg, 3) != 3) avg[0] = avg[1] = avg[2] = 0.0;
 }
 
 int uv_exepath(char *buffer, size_t *size) {

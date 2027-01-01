@@ -4,8 +4,11 @@
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <srvros/sys.h>
+#include <srvros/ipv6.h>
 #include <srvros/path_limits.h>
 #include <string.h>
+#include <stdlib.h>
+#include <limits.h>
 
 int uv_exepath(char* buffer, size_t* size) {
   char path[SRV_PATH_MAX];
@@ -42,15 +45,48 @@ uint64_t uv_get_available_memory(void) {
   return uv_get_free_memory();
 }
 
-/* No load averages or per-CPU accounting yet. */
 void uv_loadavg(double avg[3]) {
-  avg[0] = avg[1] = avg[2] = 0;
+  if (getloadavg(avg, 3) != 3)
+    avg[0] = avg[1] = avg[2] = 0;
 }
 
 int uv_cpu_info(uv_cpu_info_t** cpus, int* count) {
+  struct srv_cpu_stats stats;
+  uv_cpu_info_t* items;
+  unsigned int online;
+  unsigned int i;
+  long rc;
+
   *cpus = NULL;
   *count = 0;
-  return UV_ENOSYS;
+  rc = srv_cpu_stats(0, &stats);
+  if (rc < 0)
+    return UV__ERR(-rc);
+  online = stats.online;
+  if (!online || online > INT_MAX)
+    return UV_EIO;
+  items = uv__calloc(online, sizeof(*items));
+  if (!items)
+    return UV_ENOMEM;
+  for (i = 0; i < online; i++) {
+    if (i && (rc = srv_cpu_stats(i, &stats)) < 0) {
+      uv_free_cpu_info(items, i);
+      return UV__ERR(-rc);
+    }
+    items[i].model = uv__strdup(stats.model);
+    if (!items[i].model) {
+      uv_free_cpu_info(items, i);
+      return UV_ENOMEM;
+    }
+    items[i].speed = stats.base_mhz;
+    items[i].cpu_times.user = stats.user_us / 1000;
+    items[i].cpu_times.nice = stats.nice_us / 1000;
+    items[i].cpu_times.sys = stats.system_us / 1000;
+    items[i].cpu_times.idle = stats.idle_us / 1000;
+  }
+  *cpus = items;
+  *count = online;
+  return 0;
 }
 
 int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
@@ -60,27 +96,72 @@ int uv_interface_addresses(uv_interface_address_t** addresses, int* count) {
   *count = 0;
   if (srv_net_status_info(&status) < 0)
     return UV_EIO;
-  if (!status.initialized || !status.local_ip)
+  if (!status.initialized)
     return 0;
 
-  /* The SDK exposes one IPv4 link. uv_free_interface_addresses frees
-   * the result in one call, so store the name after the record. */
-  item = uv__calloc(1, sizeof(*item) + IF_NAMESIZE);
+  /* Keep names in the same allocation as the interface array. */
+  /* The DHCP leases and SLAAC probes can complete in either order. */
+  struct in6_addr global, link, second_link, second_global;
+  struct srv_alt_ipv4 first, alt;
+  unsigned char second_mac[16];
+  int slots[8], n = 0;
+  if (status.local_ip) {
+    if (srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP4_PRIMARY_INFO, (long) &first))
+      first.mask = htonl(0xffffff00u);
+    slots[n++] = 0;
+  }
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_LINK, (long) &link))
+    slots[n++] = 1;
+  slots[n++] = 2;
+  slots[n++] = 3;
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_PREFIX_ADDR, (long) &global))
+    slots[n++] = 4;
+  if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_MAC, (long) second_mac)) {
+    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_LINK | SRV_IP6_ALT, (long) &second_link))
+      slots[n++] = 5;
+    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP6_ALT_PREFIX, (long) &second_global))
+      slots[n++] = 6;
+    if (!srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS, SRV_IP4_ALT_INFO, (long) &alt))
+      slots[n++] = 7;
+  }
+  item = uv__calloc(n, sizeof(*item) + IF_NAMESIZE);
   if (!item)
     return UV_ENOMEM;
-  item->name = if_indextoname(1, (char*) (item + 1));
-  if (!item->name) {
-    uv__free(item);
-    return UV_ENODEV;
+  for (int slot = 0; slot < n; slot++) {
+    int i = slots[slot];
+    item[slot].name = if_indextoname(i >= 5 ? 3 : i < 2 || i == 4 ? 1 : 2,
+                                  (char*) (item + n) + slot * IF_NAMESIZE);
+    if (!item[slot].name) {
+      uv__free(item);
+      return UV_ENODEV;
+    }
+    item[slot].is_internal = i == 2 || i == 3;
+    if (!item[slot].is_internal)
+      memcpy(item[slot].phys_addr, i >= 5 ? second_mac : status.local_mac, sizeof(item[slot].phys_addr));
+    if (i == 0 || i == 2 || i == 7) {
+      item[slot].address.address4.sin_family = AF_INET;
+      item[slot].address.address4.sin_addr.s_addr = i == 7 ? alt.address : htonl(i ? INADDR_LOOPBACK : status.local_ip);
+      item[slot].netmask.netmask4.sin_family = AF_INET;
+      item[slot].netmask.netmask4.sin_addr.s_addr = i == 7 ? alt.mask : i == 2 ? htonl(0xff000000u) : first.mask;
+    } else {
+      struct sockaddr_in6* addr = &item[slot].address.address6;
+      addr->sin6_family = AF_INET6;
+      addr->sin6_scope_id = i == 1 ? 1 : i == 5 ? 3 : 0;
+      if (i == 5) addr->sin6_addr = second_link;
+      else if (i == 6) addr->sin6_addr = second_global;
+      else if (i == 4) addr->sin6_addr = global;
+      else if (i == 1) addr->sin6_addr = link;
+      else if (srv_syscall3(SYS_NET_IPV6, SRV_IP6_ADDRESS,
+                            SRV_IP6_LOOP, (long) &addr->sin6_addr) < 0) {
+        uv__free(item);
+        return UV_EIO;
+      }
+      item[slot].netmask.netmask6.sin6_family = AF_INET6;
+      memset(&item[slot].netmask.netmask6.sin6_addr, 0xff, i == 3 ? 16 : 8);
+    }
   }
-  memcpy(item->phys_addr, status.local_mac, sizeof(item->phys_addr));
-  item->address.address4.sin_family = AF_INET;
-  item->address.address4.sin_addr.s_addr = htonl(status.local_ip);
-  item->netmask.netmask4.sin_family = AF_INET;
-  /* Match the fixed ipv4_link_mask in kernel/src/net.c. */
-  item->netmask.netmask4.sin_addr.s_addr = htonl(0xffffff00u);
   *addresses = item;
-  *count = 1;
+  *count = n;
   return 0;
 }
 

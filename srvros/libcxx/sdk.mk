@@ -21,7 +21,7 @@ SDK_CXX_FLAGS := -target x86_64-freestanding-none -std=gnu++20 -fhosted \
 CXX_UNITS := thread mutex mutex_destructor shared_mutex condition_variable \
     condition_variable_destructor call_once chrono future atomic barrier \
     algorithm hash memory memory_resource string vector stdexcept system_error \
-    error_category exception verbose_abort new new_helpers functional optional variant \
+    error_category exception verbose_abort new new_helpers functional bind optional variant \
     charconv ryu/d2fixed ryu/d2s ryu/f2s \
     filesystem/directory_entry filesystem/directory_iterator filesystem/filesystem_clock \
     filesystem/filesystem_error filesystem/operations filesystem/path \
